@@ -47,10 +47,11 @@ int main() {
     assert(meta.blockName == "BFYST");
     assert(meta.animationCount == 17);
 
+    // ANPK INFO payload length is 6 bytes, with 2 bytes of 4-byte alignment.
     std::vector<unsigned char> old{'A','N','P','K'};
     Put32(old, 0);
     old.insert(old.end(), {'I','N','F','O'});
-    Put32(old, 8);
+    Put32(old, 6);
     Put32(old, 3);
     old.insert(old.end(), {'p','e','d',0});
     Write(legacy, old);
