@@ -31,14 +31,9 @@ ON_MOD_LOAD() {
     g_skinResolver.ClearRoots();
     g_skinResolver.SetRecursive(true);
 
-    // Dedicated DamzMods animation directory.
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
-
-    // Optional ModLoader-compatible discovery roots. Exact IFP filename matching
-    // is used; the resolver does not assume an internal animation block name.
     AddPathIfValid(aml->GetAndroidDataPath(), "ModLoader", "Android data/ModLoader");
     AddPathIfValid(aml->GetInternalModsPath(), "ModLoader", "AML internal ModLoader");
 
-    LOGI("Bootstrap ready. Search roots=%zu. Live skin detection and IFP registration are not enabled yet.",
-         g_skinResolver.FindMatchingIFPs("__DAMZ_BOOTSTRAP_PROBE__").size());
+    LOGI("Bootstrap ready. Resolver initialized; live skin detection and IFP registration are not enabled yet.");
 }
