@@ -178,9 +178,12 @@ bool InspectANP3Animations(const std::string& path,
                 return Fail(error, "unsupported ANP3 keyframe type");
             if (keyCount == 0 || keyCount > kMaxKeysPerNode)
                 return Fail(error, "ANP3 keyframe count exceeds native int16 limit");
-            // ANP3 stores hierarchy compression in the animation header.
-            // Each sequence independently selects its frame encoding from its own type.
-            // Mixed node types are valid and do not override the hierarchy flag.
+            if (node == 0)
+                animation.compressed = (type == 3 || type == 4);
+
+            // The native ANP3 loader first reads the header flag, then overrides
+            // hierarchy compression from the FIRST node's keyframe type.
+            // Each node still selects its own frame layout independently.
 
             const uint64_t bytes = static_cast<uint64_t>(keyCount) * frameBytes;
             if (bytes > fileSize || consumedKeyBytes + bytes > allocationBytes)
