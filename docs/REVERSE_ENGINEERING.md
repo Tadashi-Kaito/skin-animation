@@ -41,3 +41,15 @@ Therefore, merely calling `RegisterAnimBlock` after finding `BFYST.ifp` would no
 ## Current implementation status
 
 The plugin currently provides filename discovery, header inspection, an AML bootstrap, and a non-invasive symbol-availability probe. It does not yet detect the active skin, load/register IFP animation data, replace animation associations, or render a GUI. Host tests and CI compilation do not substitute for in-game validation.
+
+## Per-skin IFP association design findings
+
+- CAnimBlendSequence::m_iNumKeyFrames is an int16, so the inspector's 32,767-key-per-node bound matches the native sequence field.
+- In the ANP3 loader, the hierarchy compression state is first read from the animation header but then overwritten when the first node is processed: types TYPE_ROT/TYPE_ROT_TRANS set it false, and compressed node types set it true. Each node's own type independently selects its keyframe structure. The inspector therefore records the allocation/header compression bit separately and derives the effective hierarchy flag from the first node; it must not reject mixed node types.
+- CAnimBlendAssocGroup::CreateAssociations(block, clump, requiredNames, count) can build static associations against a supplied clump after the target block is loaded. The ordinary CreateAnimAssocGroups() path, however, iterates the game's fixed association-definition table and only creates groups for definitions already registered there.
+- The sample WFYRI.ifp has filename/model key WFYRI but internal IFP block name ped. The native loader looks up blocks by the internal name. Loading this file unchanged after the game's normal ped block exists would reuse that block's slot and risks writing the custom animation records into the vanilla ped block's animation range. The internal block therefore needs a collision-free private name before it is passed to the native loader; the external filename can remain WFYRI.ifp.
+- A private CAnimBlendAssocGroup alone is not enough to activate animations: the resulting association must be attached to the live ped clump using the game's expected association-list and animation-block reference lifecycle. A made-up group ID, direct writes to manager arrays, or an unverified call into the manager is not acceptable.
+
+### Current safe boundary
+
+The repository now inspects ANP3 node types and records the native hierarchy compression rule. It still does not create or load a private renamed IFP block, instantiate a player-clump association group, attach associations, or manage streaming references. Those steps remain disabled until the exact installed Android 2.10 arm64 binary and callable ABI are verified.
