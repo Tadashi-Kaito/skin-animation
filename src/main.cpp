@@ -28,6 +28,21 @@ ON_MOD_LOAD() {
         return;
     }
 
+    // Safe symbol-availability probe only: do not call or hook the result here.
+    // FindPlayerPed(Int32) is a global C++ function in the GTA SA 2.10 reference source.
+    const uintptr_t gameLib = aml->GetLib("libGTASA.so");
+    if (!gameLib) {
+        LOGW("libGTASA.so handle is not available yet; live player detection remains disabled");
+    } else {
+        const uintptr_t findPlayerPedSym = aml->GetSym(gameLib, "_Z13FindPlayerPedi");
+        if (findPlayerPedSym) {
+            LOGI("FindPlayerPed(int) dynamic symbol resolved at %p; runtime call is not enabled",
+                 reinterpret_cast<void*>(findPlayerPedSym));
+        } else {
+            LOGW("FindPlayerPed(int) is not exported in the dynamic symbol table; no guessed offset will be used");
+        }
+    }
+
     g_skinResolver.ClearRoots();
     g_skinResolver.SetRecursive(true);
 
