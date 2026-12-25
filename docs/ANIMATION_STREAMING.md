@@ -59,7 +59,7 @@ The AML 1.4 development documentation distinguishes these paths:
 - `GetAndroidDataRootPath()`: `/sdcard/Android/data/<package>/...` (without `/files/`)
 - `GetInternalModsPath()`: the internal AML mods root (by default `/sdcard/AMLMods/<game>/`).
 
-The plugin's external discovery root therefore uses `GetAndroidDataRootPath()/mods/`, not `GetAndroidDataPath()/ModLoader/`. The internal discovery root uses `GetInternalModsPath()` directly, without appending an assumed `ModLoader` directory. The dedicated config folder remains separate.
+The plugin keeps these locations separate: `GetAndroidDataRootPath()/mods/` for AML's external native-mod folder, `GetInternalModsPath()` directly for AML's internal mod root, and `GetAndroidDataPath()/modloader/` as an additional candidate-discovery root for Android Mod Loader streamed assets. The dedicated config folder remains separate. The latter is only a file search path; it does not imply AML itself streams those files.
 
 These AML paths describe where AML stores mods and data. The AML 1.4 documentation does not establish that placing an arbitrary `.ifp` file in those folders automatically adds it to GTA's `CStreaming` resource table or makes it loadable as an animation block.
 
