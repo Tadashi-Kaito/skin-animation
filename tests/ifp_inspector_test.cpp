@@ -48,23 +48,44 @@ int main() {
     assert(meta.blockName == "BFYST");
     assert(meta.animationCount == 17);
 
+    // One ANP3 animation with one compressed-rotation node and two keys.
     std::vector<unsigned char> modern3{'A','N','P','3'};
     Put32(modern3, 0);
-    PutName(modern3, "CJ", 24);
-    Put32(modern3, 9);
+    PutName(modern3, "ped", 24);
+    Put32(modern3, 1);
+    PutName(modern3, "walk", 24);
+    Put32(modern3, 1);
+    Put32(modern3, 20);
+    Put32(modern3, 1);
+    PutName(modern3, "Root", 24);
+    Put32(modern3, 3);
+    Put32(modern3, 2);
+    Put32(modern3, 0);
+    modern3.resize(modern3.size() + 20, 0);
     Write(anp3, modern3);
     assert(InspectIFPHeader(anp3, meta, &error));
     assert(meta.format == "ANP3");
-    assert(meta.blockName == "CJ");
-    assert(meta.animationCount == 9);
+    assert(meta.blockName == "ped");
+    assert(meta.animationCount == 1);
 
-    // ANPK INFO payload length is 6 bytes, with 2 bytes of 4-byte alignment.
+    std::vector<IFPAnimationInfo> animations;
+    uint32_t trailing = 99;
+    assert(InspectANP3Animations(anp3, animations, &trailing, &error));
+    assert(animations.size() == 1);
+    assert(animations[0].name == "walk");
+    assert(animations[0].nodeCount == 1);
+    assert(animations[0].keyframeBytes == 20);
+    assert(animations[0].nodeNames.size() == 1);
+    assert(animations[0].nodeNames[0] == "Root");
+    assert(trailing == 0);
+
     std::vector<unsigned char> old{'A','N','P','K'};
     Put32(old, 0);
     old.insert(old.end(), {'I','N','F','O'});
     Put32(old, 6);
     Put32(old, 3);
     old.insert(old.end(), {'p','e','d',0});
+    old.resize(old.size() + 2, 0);
     Write(legacy, old);
     assert(InspectIFPHeader(legacy, meta, &error));
     assert(meta.format == "ANPK/INFO");
