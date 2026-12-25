@@ -22,7 +22,7 @@ struct IFPAnimationInfo {
     uint32_t nodeCount = 0;
     uint32_t keyframeCount = 0;
     uint32_t keyframeBytes = 0;
-    bool compressed = false; // Native hierarchy flag after the first node is read.
+    bool compressed = false; // ANP3 hierarchy flag from the animation header.
     bool allocationCompressedFlag = false; // ANP3 allocation/header flag, retained separately.
     std::vector<std::string> nodeNames; // Kept for simple callers.
     std::vector<IFPNodeInfo> nodes;
