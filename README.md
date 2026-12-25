@@ -10,6 +10,7 @@ AML plugin foundation for GTA San Andreas Android 2.10 (arm64-v8a).
 - Multiple search roots: dedicated DamzMods folder plus optional Android-data and AML-internal ModLoader roots.
 - Read-only IFP header inspector for ANP2, ANP3, and legacy ANPK/INFO containers.
 - Host tests for filename resolution and IFP header inspection.
+- Non-invasive AML `GetLib`/`GetSym` availability probe for the candidate GTA player lookup symbol; the resolved address is not called or hooked.
 - GitHub Actions build artifact: libDamzSkinAnimation64.so.
 
 ## Animation file locations
@@ -23,7 +24,9 @@ Optional ModLoader discovery roots:
 The resolver searches these roots for an exact filename match. The inspector reads the IFP container format, internal animation block name, and declared animation count without loading animation data into the game.
 
 ## Important status
-This is still a foundation build. Live player model-name detection, IFP loading/registration, animation association mapping, combat/weapon group switching, GUI, and in-game validation are not implemented. The IFP internal block name can differ from the filename; successful header inspection does not prove that an animation set is compatible with a particular skin.
+This is still a foundation build. Live player model-name detection, IFP loading/registration, animation association mapping, combat/weapon group switching, GUI, and in-game validation are not implemented. The IFP internal block name can differ from the filename; successful header inspection does not prove that an animation set is compatible with a particular skin. The current symbol probe is diagnostic only and does not enable player detection.
+
+See [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md) for the reference-source findings and the safety checks required before runtime animation integration.
 
 ## Build
 `ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk`
