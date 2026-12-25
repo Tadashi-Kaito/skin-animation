@@ -9,7 +9,7 @@ AML plugin foundation for GTA San Andreas Android 2.10 (arm64-v8a).
 - Recursive scan (maximum depth 8), deterministic result ordering, and symlink avoidance.
 - Multiple search roots: dedicated DamzMods folder plus AML external and internal mod roots.
 - IFP header inspector for ANP2, ANP3, and legacy ANPK/INFO containers.
-- Bounded ANP3 structural inventory parser: animation names, node names/counts, keyframe byte sizes, and file-bound checks. It does not decode keyframes or load game objects.
+- Bounded ANP3 structural inventory parser: animation names, node names/counts, per-node frame encodings, header hierarchy-compression flag, keyframe byte sizes, and file-bound checks. It does not decode keyframes or load game objects.
 - Host tests for filename resolution, IFP headers, and ANP3 record traversal.
 - Non-invasive AML GetLib/GetSym availability probe for the candidate GTA player lookup symbol; the resolved address is not called or hooked.
 - GitHub Actions build artifact: libDamzSkinAnimation64.so.
