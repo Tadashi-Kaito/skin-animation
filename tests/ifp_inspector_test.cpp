@@ -74,9 +74,15 @@ int main() {
     assert(animations.size() == 1);
     assert(animations[0].name == "walk");
     assert(animations[0].nodeCount == 1);
+    assert(animations[0].keyframeCount == 2);
     assert(animations[0].keyframeBytes == 20);
+    assert(animations[0].compressed);
     assert(animations[0].nodeNames.size() == 1);
     assert(animations[0].nodeNames[0] == "Root");
+    assert(animations[0].nodes.size() == 1);
+    assert(animations[0].nodes[0].type == 3);
+    assert(animations[0].nodes[0].keyframeCount == 2);
+    assert(animations[0].nodes[0].boneTag == 0);
     assert(trailing == 0);
 
     std::vector<unsigned char> old{'A','N','P','K'};
