@@ -36,6 +36,7 @@ int main() {
     const std::string legacy = base + "/legacy.ifp";
     const std::string broken = base + "/broken.ifp";
     const std::string renamed = base + "/wfyri-isolated.ifp";
+    const std::string renamedAnp2 = base + "/bfyst-isolated.ifp";
 
     std::vector<unsigned char> modern{'A','N','P','2'};
     Put32(modern, 0);
@@ -49,6 +50,11 @@ int main() {
     assert(meta.format == "ANP2");
     assert(meta.blockName == "BFYST");
     assert(meta.animationCount == 17);
+    assert(RewriteANP23BlockName(anp2, renamedAnp2, "BFYST_CUSTOM", &error));
+    IFPMetadata renamedAnp2Meta;
+    assert(InspectIFPHeader(renamedAnp2, renamedAnp2Meta, &error));
+    assert(renamedAnp2Meta.blockName == "BFYST_CUSTOM");
+    assert(renamedAnp2Meta.animationCount == 17);
 
     // One ANP3 animation with one compressed-rotation node and two keys.
     std::vector<unsigned char> modern3{'A','N','P','3'};
@@ -123,6 +129,9 @@ int main() {
     assert(renamedMeta.format == "ANP3");
     assert(renamedMeta.blockName == "WFYRI");
     assert(renamedMeta.animationCount == 2);
+    std::vector<IFPAnimationInfo> renamedAnimations;
+    assert(InspectANP3Animations(renamed, renamedAnimations, nullptr, &error));
+    assert(renamedAnimations.size() == 2);
     assert(InspectIFPHeader(anp3, meta, &error));
     assert(meta.blockName == "ped");
     assert(!RewriteANP23BlockName(anp3, base + "/invalid.ifp", "BAD/NAME", &error));
@@ -152,6 +161,7 @@ int main() {
     std::remove(legacy.c_str());
     std::remove(broken.c_str());
     std::remove(renamed.c_str());
+    std::remove(renamedAnp2.c_str());
     rmdir(base.c_str());
     std::puts("IFPInspector tests passed");
     return 0;
