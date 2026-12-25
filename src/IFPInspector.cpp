@@ -2,7 +2,6 @@
 
 #include <array>
 #include <fstream>
-#include <limits>
 
 namespace {
 constexpr uint32_t kMaxAnimations = 2500;
@@ -11,7 +10,7 @@ constexpr size_t kNameBytes = 24;
 
 bool ReadExact(std::ifstream& file, char* output, std::streamsize size) {
     file.read(output, size);
-    return file.good() || file.gcount() == size;
+    return file.gcount() == size;
 }
 
 uint32_t ReadLE32(const unsigned char* p) {
@@ -19,6 +18,10 @@ uint32_t ReadLE32(const unsigned char* p) {
            (static_cast<uint32_t>(p[1]) << 8) |
            (static_cast<uint32_t>(p[2]) << 16) |
            (static_cast<uint32_t>(p[3]) << 24);
+}
+
+uint32_t RoundTo4(uint32_t value) {
+    return (value + 3u) & ~3u;
 }
 
 bool DecodeName(const unsigned char* bytes, size_t length, std::string& name) {
@@ -75,17 +78,19 @@ bool InspectIFPHeader(const std::string& path, IFPMetadata& metadata,
         return Fail(error, "legacy IFP does not begin with INFO chunk");
 
     const uint32_t infoSize = ReadLE32(infoHeader.data() + 4);
-    if (infoSize < 5 || infoSize > kMaxInfoBytes)
+    const uint32_t paddedInfoSize = RoundTo4(infoSize);
+    if (infoSize < 5 || paddedInfoSize > kMaxInfoBytes)
         return Fail(error, "invalid legacy INFO chunk size");
 
+    // GTA's ANPK reader rounds section payload lengths to a 4-byte boundary.
     std::array<unsigned char, kMaxInfoBytes> info{};
-    if (!ReadExact(file, reinterpret_cast<char*>(info.data()), infoSize))
+    if (!ReadExact(file, reinterpret_cast<char*>(info.data()), paddedInfoSize))
         return Fail(error, "truncated legacy INFO chunk");
 
     metadata.animationCount = ReadLE32(info.data());
     if (metadata.animationCount == 0 || metadata.animationCount > kMaxAnimations)
         return Fail(error, "animation count outside supported header range");
-    if (!DecodeName(info.data() + 4, infoSize - 4, metadata.blockName))
+    if (!DecodeName(info.data() + 4, paddedInfoSize - 4, metadata.blockName))
         return Fail(error, "invalid legacy animation block name");
     metadata.format = "ANPK/INFO";
     return true;
