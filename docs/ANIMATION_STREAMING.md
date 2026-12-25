@@ -113,7 +113,7 @@ A per-skin file may use an internal block name already owned by the game (the su
 
 The repository now includes `RewriteANP23BlockName` as a host-testable preparation step. It:
 - accepts ANP2/ANP3 only;
-- validates a 1-23 character ASCII alphanumeric/underscore block name;
+- validates a 1-15 character ASCII alphanumeric/underscore block name (the Android matching source defines CAnimBlock::m_name as 16 bytes and copies at most 16 bytes);
 - copies the source and changes only the 24-byte block-name field;
 - refuses to overwrite the source file;
 - writes through a temporary file and verifies the output header and animation count.
