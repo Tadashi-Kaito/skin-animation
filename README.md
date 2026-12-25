@@ -20,9 +20,10 @@ Dedicated folder:
 
 Additional discovery roots:
 - `<Android data root>/mods/` (AML external mod directory; not the `files/` subdirectory).
+- `<Android data path>/modloader/` (Android Mod Loader streamed-asset discovery root, typically under the game `files/` directory).
 - `<AML internal mods path>/` (use the path returned directly by AML).
 
-These are discovery roots only. Recursive filename matching does not mean AML or GTA's native streaming system has registered arbitrary IFP files found there.
+These are discovery roots only. Recursive filename matching does not mean AML or GTA's native streaming system has registered arbitrary IFP files found there. The Android Mod Loader path is included for locating candidate files, but its streamed-IMG integration is version-specific and has not been proven compatible with GTA SA 2.10.
 
 The inspector reads the IFP container format, internal animation block name, and declared animation count without loading animation data into the game.
 
