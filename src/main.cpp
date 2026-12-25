@@ -1,15 +1,89 @@
 #include <mod/amlmod.h>
 #include <android/log.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string>
+#include <time.h>
+#include <unistd.h>
 #include "SkinNameResolver.h"
 
 #define LOG_TAG "DamzSkinAnimation"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.1, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.2, DamzMods)
 
 static SkinNameResolver g_skinResolver;
+static char g_logPath[PATH_MAX] = {};
+
+static void WritePluginLog(int priority, const char* level, const char* format, ...) {
+    char message[2048];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+
+    __android_log_print(priority, LOG_TAG, "%s", message);
+
+    if (!g_logPath[0]) return;
+
+    char timestamp[32] = "time-unavailable";
+    const time_t now = time(nullptr);
+    struct tm localTime {};
+    if (now != static_cast<time_t>(-1) && localtime_r(&now, &localTime)) {
+        strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &localTime);
+    }
+
+    char line[2304];
+    const int length = snprintf(line, sizeof(line), "[%s] [%s] %s\n", timestamp, level, message);
+    if (length <= 0) return;
+
+    const int fd = open(g_logPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot open plugin log file: %s", g_logPath);
+        return;
+    }
+
+    size_t written = 0;
+    const size_t total = static_cast<size_t>(length) < sizeof(line)
+        ? static_cast<size_t>(length) : sizeof(line) - 1;
+    while (written < total) {
+        const ssize_t result = write(fd, line + written, total - written);
+        if (result <= 0) break;
+        written += static_cast<size_t>(result);
+    }
+    close(fd);
+}
+
+#define LOGI(...) WritePluginLog(ANDROID_LOG_INFO, "INFO", __VA_ARGS__)
+#define LOGW(...) WritePluginLog(ANDROID_LOG_WARN, "WARN", __VA_ARGS__)
+
+static void InitializeFileLog() {
+    if (!aml) return;
+    const char* configPath = aml->GetConfigPath();
+    if (!configPath || !*configPath) {
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "AML config path unavailable; file logging disabled");
+        return;
+    }
+
+    std::string directory(configPath);
+    if (!directory.empty() && directory.back() != '/') directory += '/';
+    directory += "DamzMods/SkinAnimation";
+
+    if (!aml->CreateDirRecursive(directory.c_str())) {
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot create log directory: %s", directory.c_str());
+        return;
+    }
+
+    const int pathLength = snprintf(g_logPath, sizeof(g_logPath), "%s/DamzSkinAnimation.log", directory.c_str());
+    if (pathLength <= 0 || static_cast<size_t>(pathLength) >= sizeof(g_logPath)) {
+        g_logPath[0] = '\0';
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Plugin log path is too long");
+        return;
+    }
+
+    LOGI("File logging initialized: %s", g_logPath);
+}
 
 static void AddPathIfValid(const char* basePath, const char* suffix, const char* label) {
     if (!basePath || !*basePath) return;
@@ -34,9 +108,12 @@ static void ProbeGameSymbol(uintptr_t gameLib, const char* symbol, const char* l
 
 ON_MOD_LOAD() {
     if (!aml) {
-        LOGW("AML interface unavailable; plugin bootstrap aborted");
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "AML interface unavailable; plugin bootstrap aborted");
         return;
     }
+
+    InitializeFileLog();
+    LOGI("Plugin ON_MOD_LOAD entered.");
 
     // Read-only symbol availability probes. No function pointer is called or hooked.
     const uintptr_t gameLib = aml->GetLib("libGTASA.so");
@@ -62,12 +139,8 @@ ON_MOD_LOAD() {
     g_skinResolver.SetRecursive(true);
 
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
-    // AML 1.4 external mods live at <Android data root>/mods, not under /files.
     AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
-    // Android Mod Loader commonly stores streamed assets under files/modloader.
-    // This is discovery only; it does not register loose IFP files with GTA streaming.
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
-    // GetInternalModsPath() already returns the internal mods root.
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
     LOGI("Bootstrap ready. Resolver initialized; live skin detection and IFP registration are not enabled yet.");
