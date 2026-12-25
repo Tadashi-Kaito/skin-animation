@@ -10,11 +10,21 @@ struct IFPMetadata {
     uint32_t animationCount = 0;
 };
 
+struct IFPNodeInfo {
+    std::string name;
+    uint32_t type = 0; // GTA AnimKeyType: ROT, ROT_TRANS, ROT_COMPRESSED, ROT_TRANS_COMPRESSED
+    uint32_t keyframeCount = 0;
+    int32_t boneTag = -1;
+};
+
 struct IFPAnimationInfo {
     std::string name;
     uint32_t nodeCount = 0;
+    uint32_t keyframeCount = 0;
     uint32_t keyframeBytes = 0;
-    std::vector<std::string> nodeNames;
+    bool compressed = false;
+    std::vector<std::string> nodeNames; // Kept for simple callers.
+    std::vector<IFPNodeInfo> nodes;
 };
 
 // Reads only the IFP container header/INFO block.
