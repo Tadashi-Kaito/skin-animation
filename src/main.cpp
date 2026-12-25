@@ -13,7 +13,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.3, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.4, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -147,10 +147,6 @@ ON_MOD_LOAD() {
         LOGW("libGTASA.so handle is not available; live player detection and native IFP streaming remain disabled");
     } else {
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
-        ProbeGameSymbol(gameLib, "_ZNK7CEntity13GetModelIndexEv", "CEntity::GetModelIndex() const");
-        ProbeGameSymbol(gameLib, "_ZNK14CBaseModelInfo12GetModelNameEv", "CBaseModelInfo::GetModelName() const");
-        ProbeGameSymbol(gameLib, "_ZN10CModelInfo13GetModelInfoEi", "CModelInfo::GetModelInfo(int)");
-        ProbeGameSymbol(gameLib, "_ZN10CModelInfo13GetModelInfoEPKcPi", "CModelInfo::GetModelInfo(char const*, int*)");
         ProbeGameSymbol(gameLib, "_ZN10CStreaming14AddImageToListEPKcb", "CStreaming::AddImageToList(char const*, bool)");
         ProbeGameSymbol(gameLib, "_ZN10CStreaming15LoadCdDirectoryEPKci", "CStreaming::LoadCdDirectory(char const*, int)");
         ProbeGameSymbol(gameLib, "_Z12RwStreamOpen12RwStreamType18RwStreamAccessTypePKv", "RwStreamOpen");
@@ -172,5 +168,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; live skin detection and IFP registration are not enabled yet.");
+    LOGI("Bootstrap ready. Resolver initialized; only FindPlayerPed symbol availability is probed. Model-info access and live skin detection remain disabled pending verified Android 2.10 ABI.");
 }
