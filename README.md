@@ -5,7 +5,7 @@ AML plugin foundation for GTA San Andreas Android 2.10 (arm64-v8a).
 ## Stage 1
 - ndk-build project structure and ARM64 target.
 - AML bootstrap using the AML 1.4-compatible header carried from the user's existing DamzStance project.
-- Case-insensitive exact model-name IFP filename resolver. Example: model name BFYST searches for Animations/BFYST.ifp.
+- Case-insensitive exact model-name IFP filename resolver. Example: model name BFYST searches for BFYST.ifp.\n- Recursive folder scan (maximum depth 8), deterministic result ordering, and symlink avoidance.
 - GitHub Actions workflow builds and uploads libDamzSkinAnimation64.so.
 
 ## Runtime data folder
