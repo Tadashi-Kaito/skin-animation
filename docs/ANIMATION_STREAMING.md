@@ -47,9 +47,17 @@ The animation block's internal name is not guaranteed to equal the skin filename
 - Avoid creating an association array from missing animation hierarchies; the reference implementation's required-animation path assumes the requested hierarchy exists.
 - Keep the original association group as a fallback and release custom block references when the active model changes.
 
+### WFYRI sample: internal block-name collision risk
+
+The user-provided `wfyri.ifp` is an ANP3 file whose filename maps to model ID `WFYRI`, but whose internal animation-block name is `ped`. The file declares 294 animation records. These are distinct identifiers: the filename is suitable for model-to-file discovery, while the internal block name is what the game's animation manager uses for block lookup.
+
+The reference implementation's `GetAnimationBlock(name)` searches the global animation-block pool by that internal name, and `RegisterAnimBlock(name)` reuses an existing matching block. Therefore, registering this file unchanged as `ped` could collide with the game's shared pedestrian animation block; it must not be treated as an isolated WFYRI block. A safe per-skin design needs a unique internal block identity (or another verified isolation mechanism) plus a compatible association definition and cleanup path. Merely renaming the block header is not enough to create those associations.
+
+The new host-side ANP3 inventory parser walks each declared animation and node record, checks supported keyframe record sizes and allocation totals, and records animation/node names. It does not decode keyframe values or load the IFP into GTA.
+
 ## Current status and blocker
 
-The current plugin only discovers matching filenames, inspects IFP headers, and probes a possible player lookup symbol. It does not yet register external IFPs with the native streaming system. The next implementation milestone is to confirm a supported ModLoader loose-file streaming route or a verified RenderWare stream route, then implement a guarded test loader before changing player animations.
+The current plugin provides filename discovery, header inspection, a bounded ANP3 structural inventory parser, and a non-invasive symbol-availability probe. It does not yet detect the active skin, register external IFPs with native streaming, create custom association groups, replace player animations, or render a GUI. The next implementation milestone is to confirm a supported ModLoader loose-file streaming route or a verified RenderWare stream route, then implement a guarded test loader before changing player animations.
 
 
 ## AML 1.4 filesystem scope versus game streaming
