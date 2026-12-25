@@ -100,3 +100,8 @@ However, the Android Mod Loader port explicitly targets 2.11. Its hook signature
 ### Safe next step
 
 For 2.10, first verify the exact dynamic symbols and signatures for `CStreaming::AddImageToList` and `CStreaming::LoadCdDirectory` in the actual target runtime, then confirm that the IMG directory registration order and cache path work on 2.10. Only after those checks should an isolated prototype create a tiny test IMG containing one known IFP. Do not hook either function or register a synthetic IMG using 2.11 assumptions before that verification.
+
+
+## Build artifact verification (2026-12-25)
+
+GitHub Actions run #64 completed successfully. Its uploaded `libDamzSkinAnimation64.so` was downloaded and independently inspected: ELF64, AArch64, Android API 24, NDK r26d, 916,096 bytes. SHA-256: `7e21992dc4a1e58739eccf644fd88a529a734998122628659c58e69c4ac9f624`. This verifies the native library artifact only; it does not verify in-game skin detection, IFP registration, animation playback, or UI.
