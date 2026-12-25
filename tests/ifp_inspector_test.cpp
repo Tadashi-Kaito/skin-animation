@@ -1,4 +1,5 @@
 #include "IFPInspector.h"
+#include "IFPBlockRewriter.h"
 
 #include <cassert>
 #include <cstdio>
@@ -34,6 +35,7 @@ int main() {
     const std::string anp3 = base + "/cj.ifp";
     const std::string legacy = base + "/legacy.ifp";
     const std::string broken = base + "/broken.ifp";
+    const std::string renamed = base + "/wfyri-isolated.ifp";
 
     std::vector<unsigned char> modern{'A','N','P','2'};
     Put32(modern, 0);
@@ -113,6 +115,19 @@ int main() {
     assert(animations[1].nodes[0].type == 1);
     assert(animations[1].nodes[1].type == 3);
 
+    // A per-skin IFP can carry the shared internal block name "ped".
+    // Create a separate copy with a unique block name; never edit the source.
+    assert(RewriteANP23BlockName(anp3, renamed, "WFYRI", &error));
+    IFPMetadata renamedMeta;
+    assert(InspectIFPHeader(renamed, renamedMeta, &error));
+    assert(renamedMeta.format == "ANP3");
+    assert(renamedMeta.blockName == "WFYRI");
+    assert(renamedMeta.animationCount == 2);
+    assert(InspectIFPHeader(anp3, meta, &error));
+    assert(meta.blockName == "ped");
+    assert(!RewriteANP23BlockName(anp3, base + "/invalid.ifp", "BAD/NAME", &error));
+    assert(!RewriteANP23BlockName(anp3, anp3, "WFYRI", &error));
+
     std::vector<unsigned char> old{'A','N','P','K'};
     Put32(old, 0);
     old.insert(old.end(), {'I','N','F','O'});
@@ -130,11 +145,13 @@ int main() {
     assert(!InspectIFPHeader(broken, meta, &error));
     assert(!error.empty());
     assert(!InspectIFPHeader(base + "/missing.ifp", meta, &error));
+    assert(!RewriteANP23BlockName(legacy, base + "/legacy-copy.ifp", "WFYRI", &error));
 
     std::remove(anp2.c_str());
     std::remove(anp3.c_str());
     std::remove(legacy.c_str());
     std::remove(broken.c_str());
+    std::remove(renamed.c_str());
     rmdir(base.c_str());
     std::puts("IFPInspector tests passed");
     return 0;
