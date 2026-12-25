@@ -1,0 +1,26 @@
+name: Android AML Build
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+          add-to-path: true
+      - name: Verify inputs
+        run: test -f Android.mk && test -f Application.mk && test -f mod/amlmod.h
+      - name: Build ARM64
+        run: ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
+      - name: Stage artifact
+        run: mkdir -p release && cp libs/arm64-v8a/libDamzSkinAnimation64.so release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DamzSkinAnimation64
+          path: release/libDamzSkinAnimation64.so
