@@ -25,7 +25,7 @@ bool Fail(std::string* error, const char* message) {
 }
 
 bool ValidBlockName(const std::string& name) {
-    if (name.empty() || name.size() >= kBlockNameBytes) return false;
+    if (name.empty() || name.size() >= 16) return false;
     for (unsigned char c : name) {
         const bool alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
         const bool digit = c >= '0' && c <= '9';
@@ -65,7 +65,7 @@ bool RewriteANP23BlockName(const std::string& inputPath,
     if (inputPath == outputPath || SameFile(inputPath, outputPath))
         return Fail(error, "refusing to overwrite the source IFP");
     if (!ValidBlockName(newBlockName))
-        return Fail(error, "block name must contain 1-23 ASCII letters, digits or underscores");
+        return Fail(error, "block name must contain 1-15 ASCII letters, digits or underscores");
 
     IFPMetadata original;
     if (!InspectIFPHeader(inputPath, original, error)) return false;
