@@ -66,3 +66,12 @@ A targeted inspection of the Android 2.10 matching headers clarifies why the ear
 These source declarations do not imply standalone exported ELF symbols. A plugin cannot safely call them by inventing mangled names or by treating inline source as an exported ABI. The model-name path requires validated object layouts and safe access to the relevant fields/pointer table, or a verified exported wrapper from the exact installed binary. No such runtime access has been enabled.
 
 This confirms that the removed probes were not an appropriate way to establish model-info access. The remaining `FindPlayerPed` probe is only a dynamic-symbol availability check; it is not called and does not prove callback timing or object validity.
+
+
+## Model-info pointer table and current runtime blocker
+
+The matching Android 2.10 source defines `CModelInfo::ms_modelInfoPtrs` as a private static array in `src/Code/ModelInfo/ModelInfo.cpp`; the inline `GetModelInfo(int32)` accessor simply indexes that array. The header does not expose a public accessor that a third-party plugin can call, and source visibility does not establish that the array is exported from the installed `libGTASA.so`.
+
+The relevant model-name field is declared as `char m_modelName[21]` in `CBaseModelInfo`, while the entity model index is an `int16` member. These declarations are useful reverse-engineering evidence, but they are not enough to safely dereference arbitrary runtime addresses: exact object layout, base offsets, static-array address/visibility, pointer validity, initialization timing, and binary identity must all be validated against the user's installed Android 2.10 library. The plugin therefore remains in diagnostic/bootstrap mode until those checks are complete.
+
+No guessed field offset, vtable slot, or private static address is used by the runtime. This is intentional crash prevention, not a completed live skin detector.
