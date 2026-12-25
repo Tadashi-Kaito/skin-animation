@@ -50,3 +50,21 @@ The animation block's internal name is not guaranteed to equal the skin filename
 ## Current status and blocker
 
 The current plugin only discovers matching filenames, inspects IFP headers, and probes a possible player lookup symbol. It does not yet register external IFPs with the native streaming system. The next implementation milestone is to confirm a supported ModLoader loose-file streaming route or a verified RenderWare stream route, then implement a guarded test loader before changing player animations.
+
+
+## AML 1.4 filesystem scope versus game streaming
+
+The AML 1.4 development documentation distinguishes these paths:
+- `GetAndroidDataPath()`: `/sdcard/Android/data/<package>/files/...`
+- `GetAndroidDataRootPath()`: `/sdcard/Android/data/<package>/...` (without `/files/`)
+- `GetInternalModsPath()`: the internal AML mods root (by default `/sdcard/AMLMods/<game>/`).
+
+The plugin's external discovery root therefore uses `GetAndroidDataRootPath()/mods/`, not `GetAndroidDataPath()/ModLoader/`. The internal discovery root uses `GetInternalModsPath()` directly, without appending an assumed `ModLoader` directory. The dedicated config folder remains separate.
+
+These AML paths describe where AML stores mods and data. The AML 1.4 documentation does not establish that placing an arbitrary `.ifp` file in those folders automatically adds it to GTA's `CStreaming` resource table or makes it loadable as an animation block.
+
+A separate PC GTA ModLoader implementation was also found that explicitly merges loose streamed files (including IFPs) into a virtual streaming image and maps IFP names to `RESOURCE_ID_IFP`. This is useful architectural reference only; it is not evidence that Android AML's mod directory implements the same IFP streaming integration. Do not infer Android runtime support from that PC code.
+
+References:
+- AML 1.4 mod development documentation: https://github.com/MaikoTS/AndroidModLoader/blob/69a90017eaff4e32ac6ed2176838f8236ad59c62/docs/DOCUMENTATION_EN.MD
+- PC ModLoader streaming reference: https://github.com/1therealcloud/ReSAMP/blob/db3db0491385175fbabe75bba8bd6586ea85af61/source/ModLoader/ModStreaming.cpp
