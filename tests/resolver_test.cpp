@@ -49,8 +49,15 @@ int main() {
     const std::string second = root + "/second";
     MakeDir(second);
     Touch(second + "/CJ.ifp");
+    Touch(second + "/BFYST.ifp");
     resolver.AddRoot(second);
     assert(resolver.FindMatchingIFPs("CJ").size() == 1);
+    auto prioritized = resolver.FindMatchingIFPs("BFYST");
+    assert(prioritized.size() == 3);
+    assert(prioritized[0] == root + "/BFYST.ifp");
+    assert(prioritized[1] == nested + "/bfyst.IFP");
+    assert(prioritized[2] == second + "/BFYST.ifp");
+    assert(resolver.ResolveIFP("BFYST") == root + "/BFYST.ifp");
     resolver.ClearRoots();
     assert(resolver.FindMatchingIFPs("BFYST").empty());
 
@@ -60,6 +67,7 @@ int main() {
     std::remove((root + "/OTHER.ifp").c_str());
     std::remove((root + "/linked.ifp").c_str());
     std::remove((second + "/CJ.ifp").c_str());
+    std::remove((second + "/BFYST.ifp").c_str());
     rmdir(nested.c_str());
     rmdir(second.c_str());
     rmdir(root.c_str());
