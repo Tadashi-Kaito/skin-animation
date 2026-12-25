@@ -63,12 +63,12 @@ int main() {
     Put32(modern3, 0);
     modern3.resize(modern3.size() + 20, 0);
 
-    // The game lets the first node determine hierarchy compression while
-    // later nodes retain their own keyframe types.
+    // Header compression flag remains the hierarchy flag. Individual node
+    // frame types independently determine their keyframe record layouts.
     PutName(modern3, "mixed", 24);
     Put32(modern3, 2);
     Put32(modern3, 30);
-    Put32(modern3, 1); // Header flag says compressed; first node overrides it.
+    Put32(modern3, 1); // Header says compressed despite an uncompressed first node.
     PutName(modern3, "Root", 24);
     Put32(modern3, 1);
     Put32(modern3, 1);
@@ -105,7 +105,7 @@ int main() {
     assert(animations[1].nodeCount == 2);
     assert(animations[1].keyframeCount == 2);
     assert(animations[1].keyframeBytes == 30);
-    assert(!animations[1].compressed); // First node is uncompressed.
+    assert(animations[1].compressed); // Hierarchy flag comes from the ANP3 header.
     assert(animations[1].allocationCompressedFlag); // Header flag is preserved separately.
     assert(animations[1].nodes.size() == 2);
     assert(animations[1].nodes[0].type == 1);
