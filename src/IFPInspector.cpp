@@ -156,7 +156,8 @@ bool InspectANP3Animations(const std::string& path,
         const uint32_t animationFlags = ReadLE32(animHeader.data() + 8);
         if (animation.nodeCount == 0 || animation.nodeCount > kMaxNodesPerAnimation)
             return Fail(error, "ANP3 node count outside inspection limit");
-        animation.allocationCompressedFlag = (animationFlags & 1u) != 0;
+        animation.compressed = (animationFlags & 1u) != 0;
+        animation.allocationCompressedFlag = animation.compressed;
 
         uint64_t consumedKeyBytes = 0;
         animation.nodeNames.reserve(animation.nodeCount);
@@ -177,10 +178,9 @@ bool InspectANP3Animations(const std::string& path,
                 return Fail(error, "unsupported ANP3 keyframe type");
             if (keyCount == 0 || keyCount > kMaxKeysPerNode)
                 return Fail(error, "ANP3 keyframe count exceeds native int16 limit");
-            // The game sets the hierarchy compression state from the FIRST node's type.
-            // Each sequence still uses its own keyframe type, so mixed node types are valid.
-            if (node == 0)
-                animation.compressed = (type == 3 || type == 4);
+            // ANP3 stores hierarchy compression in the animation header.
+            // Each sequence independently selects its frame encoding from its own type.
+            // Mixed node types are valid and do not override the hierarchy flag.
 
             const uint64_t bytes = static_cast<uint64_t>(keyCount) * frameBytes;
             if (bytes > fileSize || consumedKeyBytes + bytes > allocationBytes)
