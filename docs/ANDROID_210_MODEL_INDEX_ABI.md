@@ -10,7 +10,7 @@ The Android 2.10 matching source declares:
 - `CSimpleTransform` contains a 12-byte `CVector` translation and a 4-byte heading.
 - `CEntity : public CPlaceable` begins with `RwObject *m_pRwObject`, then its 8-byte flags storage, `uint16 RandomSeed`, and `int16 m_nModelIndex`.
 - `CPed : public CPhysical`; `CPhysical` derives from `CEntity`.
-- `CBaseModelInfo` stores `char m_modelName[21]` immediately after its 32-bit hash key.
+- `CBaseModelInfo` is polymorphic (has a vtable); its protected fields begin with the vptr, then `uint32 m_hashKey`, then `char m_modelName[21]`.
 - `CModelInfo::ms_modelInfoPtrs` has 20,000 pointer entries.
 
 ## Derived ARM64 layout candidate
@@ -29,7 +29,7 @@ Assuming the source's ARM64 ABI layout and 8-byte pointers:
 
 The table size is 20,000 × 8 = 160,000 bytes, matching the device's xDL symbol-size report for `CModelInfo::ms_modelInfoPtrs`.
 
-For a model-info object, the source places `m_modelName` after `uint32 m_hashKey`, so its candidate offset from the beginning of `CBaseModelInfo` is 4 bytes.
+For a model-info object, the polymorphic base contributes an 8-byte vptr at offset 0. The 32-bit hash key is therefore at offset 8 and `m_modelName[21]` has candidate offset **12** from the beginning of `CBaseModelInfo` (not 4).
 
 ## Safety gates before runtime reads
 
@@ -41,4 +41,4 @@ These calculations are not a substitute for DWARF/runtime validation. The plugin
 4. The model index is within [0, 19999], and the table entry is non-null and readable.
 5. The model-info name is bounded and NUL-terminated within its 21-byte field.
 
-The current plugin intentionally performs symbol discovery only. No player function is called and no game memory is read or written. This document records a source-derived candidate for the next validation step; it does not claim live skin detection works.
+The current plugin intentionally performs symbol discovery only. No player function is called and no game memory is read or written. This document records source-derived candidates for the next validation step; it does not claim live skin detection works.
