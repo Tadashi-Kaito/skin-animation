@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test IFP resolver and header inspector on host
+      - name: Test resolver, IFP inspector, and block rewriter on host
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Isrc src/SkinNameResolver.cpp tests/resolver_test.cpp -o resolver_test
           ./resolver_test
