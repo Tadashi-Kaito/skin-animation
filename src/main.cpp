@@ -29,10 +29,9 @@ ON_MOD_LOAD() {
     }
 
     // Safe symbol-availability probe only: do not call or hook the result here.
-    // FindPlayerPed(Int32) is a global C++ function in the GTA SA 2.10 reference source.
     const uintptr_t gameLib = aml->GetLib("libGTASA.so");
     if (!gameLib) {
-        LOGW("libGTASA.so handle is not available yet; live player detection remains disabled");
+        LOGW("libGTASA.so handle is not available; live player detection remains disabled");
     } else {
         const uintptr_t findPlayerPedSym = aml->GetSym(gameLib, "_Z13FindPlayerPedi");
         if (findPlayerPedSym) {
@@ -47,8 +46,12 @@ ON_MOD_LOAD() {
     g_skinResolver.SetRecursive(true);
 
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
-    AddPathIfValid(aml->GetAndroidDataPath(), "ModLoader", "Android data/ModLoader");
-    AddPathIfValid(aml->GetInternalModsPath(), "ModLoader", "AML internal ModLoader");
+    // AML 1.4 GetAndroidDataPath() points inside /files. The external mod
+    // directory is a sibling of /files and must be based on GetAndroidDataRootPath().
+    AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
+    // GetInternalModsPath() already returns the internal mod root; do not
+    // append an assumed ModLoader subdirectory.
+    AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
     LOGI("Bootstrap ready. Resolver initialized; live skin detection and IFP registration are not enabled yet.");
 }
