@@ -19,6 +19,40 @@ static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
 static bool g_fileLogInitialized = false;
 
+// The matching Android 2.10 source calls CGame::Process() from Idle().
+// Observe the local player only after the original game process function returns.
+using GameProcessFn = void (*)();
+using FindPlayerPedFn = void* (*)(int);
+static void* g_originalGameProcess = nullptr;
+static FindPlayerPedFn g_findPlayerPed = nullptr;
+static void* g_lastObservedPlayer = nullptr;
+static bool g_loggedNullPlayer = false;
+
+static void HookedGameProcess() {
+    if (g_originalGameProcess) {
+        reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
+    }
+
+    if (!g_findPlayerPed) return;
+
+    // This call is made from the game's own process loop, not OnModLoad.
+    // Do not dereference the returned pointer in this diagnostic stage.
+    void* player = g_findPlayerPed(-1);
+    if (!player) {
+        if (!g_loggedNullPlayer) {
+            LOGI("Game-loop probe: FindPlayerPed(-1) currently returns null; waiting for player initialization.");
+            g_loggedNullPlayer = true;
+        }
+        return;
+    }
+
+    if (player != g_lastObservedPlayer) {
+        LOGI("Game-loop probe: local player pointer is available at %p; pointer contents are NOT read yet.",
+             player);
+        g_lastObservedPlayer = player;
+    }
+}
+
 static void WritePluginLog(int priority, const char* level, const char* format, ...) {
     char message[2048];
     va_list args;
@@ -152,8 +186,25 @@ ON_MOD_LOAD() {
     if (!gameLib) {
         LOGW("libGTASA.so handle is not available; live player detection and native IFP streaming remain disabled");
     } else {
+        const uintptr_t findPlayerPedAddress = aml->GetSym(gameLib, "_Z13FindPlayerPedi");
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
+        ProbeGameSymbol(gameLib, "_ZN5CGame7ProcessEv", "CGame::Process()");
         ProbeGameSymbol(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE", "CModelInfo::ms_modelInfoPtrs (model-info pointer table)");
+
+        const uintptr_t gameProcessAddress = aml->GetSym(gameLib, "_ZN5CGame7ProcessEv");
+        if (findPlayerPedAddress && gameProcessAddress) {
+            g_findPlayerPed = reinterpret_cast<FindPlayerPedFn>(findPlayerPedAddress);
+            if (aml->Hook(reinterpret_cast<void*>(gameProcessAddress),
+                          reinterpret_cast<void*>(&HookedGameProcess),
+                          &g_originalGameProcess)) {
+                LOGI("Game-loop probe hook installed on CGame::Process; local-player pointer observation is enabled without dereferencing it.");
+            } else {
+                g_findPlayerPed = nullptr;
+                LOGW("Could not install CGame::Process hook; no player function will be called.");
+            }
+        } else {
+            LOGW("Game-loop probe not installed: CGame::Process or FindPlayerPed symbol is unavailable.");
+        }
         ProbeGameSymbol(gameLib, "_ZN10CStreaming14AddImageToListEPKcb", "CStreaming::AddImageToList(char const*, bool)");
         ProbeGameSymbol(gameLib, "_ZN10CStreaming15LoadCdDirectoryEPKci", "CStreaming::LoadCdDirectory(char const*, int)");
         ProbeGameSymbol(gameLib, "_Z12RwStreamOpen12RwStreamType18RwStreamAccessTypePKv", "RwStreamOpen");
@@ -175,5 +226,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; game symbol presence checks are diagnostic only and no game functions are called. Model-info access and live skin detection remain disabled pending verified Android 2.10 ABI.");
+    LOGI("Bootstrap ready. Resolver initialized; game-loop probe may call FindPlayerPed(-1) only after CGame::Process returns. It logs pointer availability only; no game-object memory is dereferenced and model-info access/live skin detection remain disabled pending verified Android 2.10 ABI.");
 }
