@@ -2,10 +2,14 @@
 
 #include <array>
 #include <fstream>
+#include <limits>
 
 namespace {
 constexpr uint32_t kMaxAnimations = 2500;
 constexpr uint32_t kMaxInfoBytes = 256;
+constexpr uint32_t kMaxNodesPerAnimation = 128;
+constexpr uint32_t kMaxKeysPerNode = 1000000;
+constexpr uint64_t kMaxFileBytes = 64ull * 1024ull * 1024ull;
 constexpr size_t kNameBytes = 24;
 
 bool ReadExact(std::ifstream& file, char* output, std::streamsize size) {
@@ -35,9 +39,27 @@ bool DecodeName(const unsigned char* bytes, size_t length, std::string& name) {
     return true;
 }
 
+bool ReadName24(std::ifstream& file, std::string& name) {
+    std::array<unsigned char, kNameBytes> bytes{};
+    return ReadExact(file, reinterpret_cast<char*>(bytes.data()), bytes.size()) &&
+           DecodeName(bytes.data(), bytes.size(), name);
+}
+
 bool Fail(std::string* error, const char* message) {
     if (error) *error = message;
     return false;
+}
+
+uint32_t KeyFrameSize(uint32_t type) {
+    // GTA SA ANP3: ROT, ROT+translation, compressed ROT,
+    // compressed ROT+translation. Sizes follow the game structures.
+    switch (type) {
+        case 1: return 20;
+        case 2: return 32;
+        case 3: return 10;
+        case 4: return 16;
+        default: return 0;
+    }
 }
 }
 
@@ -74,7 +96,7 @@ bool InspectIFPHeader(const std::string& path, IFPMetadata& metadata,
     std::array<unsigned char, 8> infoHeader{};
     if (!ReadExact(file, reinterpret_cast<char*>(infoHeader.data()), infoHeader.size()))
         return Fail(error, "missing legacy INFO chunk");
-    if (std::string(reinterpret_cast<const char*>(infoHeader.data()), 4) != "INFO")
+    if (std::string(reinterpret_cast<char*>(infoHeader.data()), 4) != "INFO")
         return Fail(error, "legacy IFP does not begin with INFO chunk");
 
     const uint32_t infoSize = ReadLE32(infoHeader.data() + 4);
@@ -82,7 +104,6 @@ bool InspectIFPHeader(const std::string& path, IFPMetadata& metadata,
     if (infoSize < 5 || paddedInfoSize > kMaxInfoBytes)
         return Fail(error, "invalid legacy INFO chunk size");
 
-    // GTA's ANPK reader rounds section payload lengths to a 4-byte boundary.
     std::array<unsigned char, kMaxInfoBytes> info{};
     if (!ReadExact(file, reinterpret_cast<char*>(info.data()), paddedInfoSize))
         return Fail(error, "truncated legacy INFO chunk");
@@ -93,5 +114,89 @@ bool InspectIFPHeader(const std::string& path, IFPMetadata& metadata,
     if (!DecodeName(info.data() + 4, paddedInfoSize - 4, metadata.blockName))
         return Fail(error, "invalid legacy animation block name");
     metadata.format = "ANPK/INFO";
+    return true;
+}
+
+bool InspectANP3Animations(const std::string& path,
+                           std::vector<IFPAnimationInfo>& animations,
+                           uint32_t* trailingBytes,
+                           std::string* error) {
+    animations.clear();
+    if (trailingBytes) *trailingBytes = 0;
+    if (error) error->clear();
+
+    IFPMetadata metadata;
+    if (!InspectIFPHeader(path, metadata, error)) return false;
+    if (metadata.format != "ANP3")
+        return Fail(error, "detailed inventory currently supports ANP3 only");
+
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return Fail(error, "cannot reopen IFP file");
+    file.seekg(0, std::ios::end);
+    const std::streamoff end = file.tellg();
+    if (end < 0 || static_cast<uint64_t>(end) > kMaxFileBytes)
+        return Fail(error, "IFP file size outside inspection limit");
+    const uint64_t fileSize = static_cast<uint64_t>(end);
+
+    // ANP3: 8-byte IFF header + 24-byte block name + 4-byte count.
+    file.seekg(36, std::ios::beg);
+    if (!file) return Fail(error, "cannot seek to ANP3 records");
+
+    animations.reserve(metadata.animationCount);
+    for (uint32_t i = 0; i < metadata.animationCount; ++i) {
+        IFPAnimationInfo animation;
+        if (!ReadName24(file, animation.name))
+            return Fail(error, "truncated or invalid ANP3 animation name");
+
+        std::array<unsigned char, 12> animHeader{};
+        if (!ReadExact(file, reinterpret_cast<char*>(animHeader.data()), animHeader.size()))
+            return Fail(error, "truncated ANP3 animation header");
+        animation.nodeCount = ReadLE32(animHeader.data());
+        const uint32_t allocationBytes = ReadLE32(animHeader.data() + 4);
+        if (animation.nodeCount == 0 || animation.nodeCount > kMaxNodesPerAnimation)
+            return Fail(error, "ANP3 node count outside inspection limit");
+
+        uint64_t consumedKeyBytes = 0;
+        animation.nodeNames.reserve(animation.nodeCount);
+        for (uint32_t node = 0; node < animation.nodeCount; ++node) {
+            std::string nodeName;
+            if (!ReadName24(file, nodeName))
+                return Fail(error, "truncated or invalid ANP3 node name");
+
+            std::array<unsigned char, 12> nodeHeader{};
+            if (!ReadExact(file, reinterpret_cast<char*>(nodeHeader.data()), nodeHeader.size()))
+                return Fail(error, "truncated ANP3 node header");
+            const uint32_t type = ReadLE32(nodeHeader.data());
+            const uint32_t keyCount = ReadLE32(nodeHeader.data() + 4);
+            const uint32_t frameBytes = KeyFrameSize(type);
+            if (!frameBytes)
+                return Fail(error, "unsupported ANP3 keyframe type");
+            if (keyCount == 0 || keyCount > kMaxKeysPerNode)
+                return Fail(error, "ANP3 keyframe count outside inspection limit");
+
+            const uint64_t bytes = static_cast<uint64_t>(keyCount) * frameBytes;
+            if (bytes > fileSize || consumedKeyBytes + bytes > allocationBytes)
+                return Fail(error, "ANP3 keyframe allocation size is inconsistent");
+            const std::streamoff current = file.tellg();
+            if (current < 0 || static_cast<uint64_t>(current) + bytes > fileSize)
+                return Fail(error, "truncated ANP3 keyframe data");
+            file.seekg(static_cast<std::streamoff>(bytes), std::ios::cur);
+            if (!file) return Fail(error, "failed to skip ANP3 keyframe data");
+
+            consumedKeyBytes += bytes;
+            animation.nodeNames.push_back(nodeName);
+        }
+
+        if (consumedKeyBytes != allocationBytes)
+            return Fail(error, "ANP3 animation allocation byte count mismatch");
+        animation.keyframeBytes = allocationBytes;
+        animations.push_back(std::move(animation));
+    }
+
+    const std::streamoff parsedEnd = file.tellg();
+    if (parsedEnd < 0 || static_cast<uint64_t>(parsedEnd) > fileSize)
+        return Fail(error, "invalid ANP3 parsed end offset");
+    if (trailingBytes)
+        *trailingBytes = static_cast<uint32_t>(fileSize - static_cast<uint64_t>(parsedEnd));
     return true;
 }
