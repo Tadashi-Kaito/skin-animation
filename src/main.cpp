@@ -10,6 +10,6 @@ ON_MOD_LOAD() {
  aml=(IAML*)GetInterface("AMLInterface");
  if(!aml) { __android_log_print(ANDROID_LOG_ERROR,LOG_TAG,"AML interface unavailable"); return; }
  const char* configPath=aml->GetConfigPath();
- if(configPath && *configPath) g_skinResolver.SetRoot(std::string(configPath)+"/DamzMods/SkinAnimation/Animations");
+ if(configPath && *configPath) {\n  g_skinResolver.SetRoot(std::string(configPath)+"/DamzMods/SkinAnimation/Animations");\n  g_skinResolver.SetRecursive(true);\n }
  LOGI("Stage 1 bootstrap loaded; resolver initialized. Runtime animation hooks are not active yet.");
 }
