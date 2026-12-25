@@ -67,13 +67,18 @@ std::vector<std::string> SkinNameResolver::FindMatchingIFPs(const std::string& m
     if (modelName.empty()) return matches;
 
     const std::string wanted = Upper(modelName);
+    // Root insertion order is priority order. Sort only within each root so
+    // duplicate model IFPs in later roots cannot override earlier roots.
     for (const std::string& root : m_roots) {
-        if (IsDirectory(root))
-            ScanDirectory(root, wanted, m_recursive, 0, matches);
+        if (!IsDirectory(root)) continue;
+        std::vector<std::string> rootMatches;
+        ScanDirectory(root, wanted, m_recursive, 0, rootMatches);
+        std::sort(rootMatches.begin(), rootMatches.end());
+        for (const std::string& path : rootMatches) {
+            if (std::find(matches.begin(), matches.end(), path) == matches.end())
+                matches.push_back(path);
+        }
     }
-
-    std::sort(matches.begin(), matches.end());
-    matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
     return matches;
 }
 
