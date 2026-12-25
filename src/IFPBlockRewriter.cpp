@@ -2,6 +2,7 @@
 
 #include "IFPInspector.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdio>
