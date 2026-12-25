@@ -26,7 +26,9 @@ The resolver searches these roots for an exact filename match. The inspector rea
 ## Important status
 This is still a foundation build. Live player model-name detection, IFP loading/registration, animation association mapping, combat/weapon group switching, GUI, and in-game validation are not implemented. The IFP internal block name can differ from the filename; successful header inspection does not prove that an animation set is compatible with a particular skin. The current symbol probe is diagnostic only and does not enable player detection.
 
-See [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md) for the reference-source findings and the safety checks required before runtime animation integration.
+Technical notes:
+- [Reverse-engineering findings](docs/REVERSE_ENGINEERING.md)
+- [Native IFP streaming lifecycle and loose-file integration blocker](docs/ANIMATION_STREAMING.md)
 
 ## Build
 `ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk`
