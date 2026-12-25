@@ -105,3 +105,19 @@ For 2.10, first verify the exact dynamic symbols and signatures for `CStreaming:
 ## Build artifact verification (2026-12-25)
 
 GitHub Actions run #64 completed successfully. Its uploaded `libDamzSkinAnimation64.so` was downloaded and independently inspected: ELF64, AArch64, Android API 24, NDK r26d, 916,096 bytes. SHA-256: `7e21992dc4a1e58739eccf644fd88a529a734998122628659c58e69c4ac9f624`. This verifies the native library artifact only; it does not verify in-game skin detection, IFP registration, animation playback, or UI.
+
+
+## Isolating a per-skin ANP2/ANP3 block name
+
+A per-skin file may use an internal block name already owned by the game (the supplied WFYRI sample uses `ped`). The native loader looks up blocks by this internal name and reuses an existing block record. In the matching source, when that record already has a nonzero animation count, the loader retains its existing animation range; loading another file with the same block name can therefore write into the existing range rather than creating an independent block.
+
+The repository now includes `RewriteANP23BlockName` as a host-testable preparation step. It:
+- accepts ANP2/ANP3 only;
+- validates a 1-23 character ASCII alphanumeric/underscore block name;
+- copies the source and changes only the 24-byte block-name field;
+- refuses to overwrite the source file;
+- writes through a temporary file and verifies the output header and animation count.
+
+This helper does **not** register the renamed block with GTA, allocate native animation-pool slots, create associations, or guarantee that the game can unload it. The next native milestone still requires a verified RenderWare stream entry point, game-thread execution, available animation/block pool capacity, a per-skin association strategy, and cleanup/reference accounting. The helper must not be wired into runtime loading until those are established.
+
+Reference source for the block lookup and load behavior: `src/Code/Animation/AnimManager.cpp` in https://github.com/Almamu/gtasa-android-matching (GTA SA Android 2.10 matching project).
