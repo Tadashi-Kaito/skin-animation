@@ -52,7 +52,7 @@ int main() {
     std::vector<unsigned char> modern3{'A','N','P','3'};
     Put32(modern3, 0);
     PutName(modern3, "ped", 24);
-    Put32(modern3, 1);
+    Put32(modern3, 2);
     PutName(modern3, "walk", 24);
     Put32(modern3, 1);
     Put32(modern3, 20);
@@ -62,16 +62,33 @@ int main() {
     Put32(modern3, 2);
     Put32(modern3, 0);
     modern3.resize(modern3.size() + 20, 0);
+
+    // The game lets the first node determine hierarchy compression while
+    // later nodes retain their own keyframe types.
+    PutName(modern3, "mixed", 24);
+    Put32(modern3, 2);
+    Put32(modern3, 30);
+    Put32(modern3, 1); // Header flag says compressed; first node overrides it.
+    PutName(modern3, "Root", 24);
+    Put32(modern3, 1);
+    Put32(modern3, 1);
+    Put32(modern3, 0);
+    modern3.resize(modern3.size() + 20, 0);
+    PutName(modern3, "Spine", 24);
+    Put32(modern3, 3);
+    Put32(modern3, 1);
+    Put32(modern3, 1);
+    modern3.resize(modern3.size() + 10, 0);
     Write(anp3, modern3);
     assert(InspectIFPHeader(anp3, meta, &error));
     assert(meta.format == "ANP3");
     assert(meta.blockName == "ped");
-    assert(meta.animationCount == 1);
+    assert(meta.animationCount == 2);
 
     std::vector<IFPAnimationInfo> animations;
     uint32_t trailing = 99;
     assert(InspectANP3Animations(anp3, animations, &trailing, &error));
-    assert(animations.size() == 1);
+    assert(animations.size() == 2);
     assert(animations[0].name == "walk");
     assert(animations[0].nodeCount == 1);
     assert(animations[0].keyframeCount == 2);
@@ -84,6 +101,15 @@ int main() {
     assert(animations[0].nodes[0].keyframeCount == 2);
     assert(animations[0].nodes[0].boneTag == 0);
     assert(trailing == 0);
+    assert(animations[1].name == "mixed");
+    assert(animations[1].nodeCount == 2);
+    assert(animations[1].keyframeCount == 2);
+    assert(animations[1].keyframeBytes == 30);
+    assert(!animations[1].compressed); // First node is uncompressed.
+    assert(animations[1].allocationCompressedFlag); // Header flag is preserved separately.
+    assert(animations[1].nodes.size() == 2);
+    assert(animations[1].nodes[0].type == 1);
+    assert(animations[1].nodes[1].type == 3);
 
     std::vector<unsigned char> old{'A','N','P','K'};
     Put32(old, 0);
