@@ -50,7 +50,7 @@ int main() {
     std::vector<unsigned char> old{'A','N','P','K'};
     Put32(old, 0);
     old.insert(old.end(), {'I','N','F','O'});
-    Put32(old, 12);
+    Put32(old, 8);
     Put32(old, 3);
     old.insert(old.end(), {'p','e','d',0});
     Write(legacy, old);
