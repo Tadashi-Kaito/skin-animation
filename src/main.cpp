@@ -1,13 +1,14 @@
 #include <mod/amlmod.h>
 #include <android/log.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <vector>
 #include "SkinNameResolver.h"
 
 #define LOG_TAG "DamzSkinAnimation"
@@ -85,7 +86,7 @@ static bool TryLogDirectory(const char* basePath, const char* suffix, const char
     const char* marker = "[INFO] File logger initialized.\n";
     (void)write(fd, marker, strlen(marker));
     close(fd);
-    strlcpy(g_logPath, candidate, sizeof(g_logPath));
+    snprintf(g_logPath, sizeof(g_logPath), "%s", candidate);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "File log path selected (%s): %s", source, g_logPath);
     return true;
 }
