@@ -75,3 +75,18 @@ The matching Android 2.10 source defines `CModelInfo::ms_modelInfoPtrs` as a pri
 The relevant model-name field is declared as `char m_modelName[21]` in `CBaseModelInfo`, while the entity model index is an `int16` member. These declarations are useful reverse-engineering evidence, but they are not enough to safely dereference arbitrary runtime addresses: exact object layout, base offsets, static-array address/visibility, pointer validity, initialization timing, and binary identity must all be validated against the user's installed Android 2.10 library. The plugin therefore remains in diagnostic/bootstrap mode until those checks are complete.
 
 No guessed field offset, vtable slot, or private static address is used by the runtime. This is intentional crash prevention, not a completed live skin detector.
+
+## Device log confirmation (v0.1.5)
+
+The user's GTA SA Android device log from 2026-12-25 confirms that AML 1.4 `GetSym` resolves both candidate symbols in the running `libGTASA.so`:
+
+- `_Z13FindPlayerPedi` (`FindPlayerPed(int)`).
+- `_ZN10CModelInfo16ms_modelInfoPtrsE` (`CModelInfo::ms_modelInfoPtrs`).
+
+This updates the earlier uncertainty about dynamic export visibility: both symbols are visible to AML's dynamic symbol lookup on this device. It does **not** prove that the returned address is safe to dereference at the time `OnModLoad` runs, that the table has been initialized, or that any entry points to a live model-info object. The log explicitly records that no runtime call was made.
+
+The reference header also confirms the source-level data model: `ms_modelInfoPtrs` is an array of 20,000 `CBaseModelInfo*` entries; `CEntity::m_nModelIndex` is an `int16`; and `CBaseModelInfo::m_modelName` is a 21-byte character array. `CEntity::GetModelIndex`, `CModelInfo::GetModelInfo`, and `CBaseModelInfo::GetModelName` are inline accessors, not separate calls required by the plugin. These declarations still do not establish a verified byte offset for a base-class subobject inside the complete ped object, nor the correct callback frame for reading it.
+
+### Next validation gate
+
+Before enabling any read, the implementation must establish a post-initialization callback and validate the table's mapped address range, a bounded model index, and the candidate entry's mapped address range. Only then may it inspect the 21-byte model-name field using a layout derived from the exact arm64 DWARF. The player pointer returned by `FindPlayerPed(int)` must be checked independently. A symbol being found is not a pointer-validity check. Until those conditions are met, v0.1.5 remains diagnostic-only and no game memory is dereferenced.
