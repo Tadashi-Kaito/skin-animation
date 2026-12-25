@@ -68,3 +68,27 @@ A separate PC GTA ModLoader implementation was also found that explicitly merges
 References:
 - AML 1.4 mod development documentation: https://github.com/MaikoTS/AndroidModLoader/blob/69a90017eaff4e32ac6ed2176838f8236ad59c62/docs/DOCUMENTATION_EN.MD
 - PC ModLoader streaming reference: https://github.com/1therealcloud/ReSAMP/blob/db3db0491385175fbabe75bba8bd6586ea85af61/source/ModLoader/ModStreaming.cpp
+
+
+## Android Mod Loader port: concrete reference implementation, but wrong target version
+
+A separate open-source project, `RAZORRZR0/modloader-android`, documents itself as a port for GTA SA Android **2.11**. Its `android/std.stream.cpp` provides a concrete loose-IFP streaming design:
+
+- It accepts `.ifp` alongside other streamed resource files.
+- It indexes mod files by lowercased IMG entry name and resolves collisions by mod priority.
+- It packs the mod streamed files into a cached `stream.img` (VER2).
+- It registers that image with `CStreaming::AddImageToList("MLSTREAM\\\\GTA3.IMG", true)`.
+- It hooks `CStreaming::LoadCdDirectory` so the mod image directory is read before the game's original image directories; the game's own streaming thread then reads the IFP as a normal IMG entry.
+- It handles a loose `anim/ped.ifp` as a special case through a file-path transform. That special case is specifically for `ped.ifp`, not arbitrary skin-named IFPs.
+
+Relevant source:
+- https://github.com/RAZORRZR0/modloader-android/blob/android/android/std.stream.cpp
+- https://github.com/RAZORRZR0/modloader-android/blob/android/README.md
+
+The Android 2.10 matching source independently confirms the corresponding native concepts and methods: `CStreaming::AddImageToList`, `CStreaming::LoadCdDirectory`, `RESOURCE_ID_IFP`, and the normal IFP request/load path. This is useful evidence that an IMG-based route is conceptually applicable to the 2.10 game engine.
+
+However, the Android Mod Loader port explicitly targets 2.11. Its hook signatures, binary assumptions, layout checks, and loader interfaces must not be copied as if they were verified for 2.10. The current AML plugin also does not have the Mod Loader port's `modloader::file` registry, priority model, or path-transform layer.
+
+### Safe next step
+
+For 2.10, first verify the exact dynamic symbols and signatures for `CStreaming::AddImageToList` and `CStreaming::LoadCdDirectory` in the actual target runtime, then confirm that the IMG directory registration order and cache path work on 2.10. Only after those checks should an isolated prototype create a tiny test IMG containing one known IFP. Do not hook either function or register a synthetic IMG using 2.11 assumptions before that verification.
