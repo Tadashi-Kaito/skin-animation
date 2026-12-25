@@ -63,8 +63,9 @@ int main() {
     Put32(modern3, 0);
     modern3.resize(modern3.size() + 20, 0);
 
-    // Header compression flag remains the hierarchy flag. Individual node
-    // frame types independently determine their keyframe record layouts.
+    // Header compression bit is retained for allocation metadata; the first
+    // node overrides the effective hierarchy flag. Each node type still
+    // determines its own keyframe record layout.
     PutName(modern3, "mixed", 24);
     Put32(modern3, 2);
     Put32(modern3, 30);
@@ -94,6 +95,7 @@ int main() {
     assert(animations[0].keyframeCount == 2);
     assert(animations[0].keyframeBytes == 20);
     assert(animations[0].compressed);
+    assert(animations[0].allocationCompressedFlag);
     assert(animations[0].nodeNames.size() == 1);
     assert(animations[0].nodeNames[0] == "Root");
     assert(animations[0].nodes.size() == 1);
