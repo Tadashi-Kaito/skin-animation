@@ -135,6 +135,7 @@ int main() {
     assert(InspectIFPHeader(anp3, meta, &error));
     assert(meta.blockName == "ped");
     assert(!RewriteANP23BlockName(anp3, base + "/invalid.ifp", "BAD/NAME", &error));
+    assert(!RewriteANP23BlockName(anp3, base + "/too-long.ifp", "1234567890ABCDEF", &error));
     assert(!RewriteANP23BlockName(anp3, anp3, "WFYRI", &error));
 
     std::vector<unsigned char> old{'A','N','P','K'};
