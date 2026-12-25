@@ -105,7 +105,7 @@ int main() {
     assert(animations[1].nodeCount == 2);
     assert(animations[1].keyframeCount == 2);
     assert(animations[1].keyframeBytes == 30);
-    assert(animations[1].compressed); // Hierarchy flag comes from the ANP3 header.
+    assert(!animations[1].compressed); // First node overrides the header flag.
     assert(animations[1].allocationCompressedFlag); // Header flag is preserved separately.
     assert(animations[1].nodes.size() == 2);
     assert(animations[1].nodes[0].type == 1);
