@@ -2,17 +2,26 @@
 
 AML plugin foundation for GTA San Andreas Android 2.10 (arm64-v8a).
 
-## Stage 1
+## Current foundation
 - ndk-build project structure and ARM64 target.
-- AML bootstrap using the AML 1.4-compatible header carried from the user's existing DamzStance project.
-- Case-insensitive exact model-name IFP filename resolver. Example: model name BFYST searches for BFYST.ifp.\n- Recursive folder scan (maximum depth 8), deterministic result ordering, and symlink avoidance.
-- GitHub Actions workflow builds and uploads libDamzSkinAnimation64.so.
+- AML 1.4-compatible bootstrap.
+- Case-insensitive exact model-name IFP filename resolver (example: BFYST -> BFYST.ifp).
+- Recursive scan (maximum depth 8), deterministic result ordering, and symlink avoidance.
+- Multiple search roots: dedicated DamzMods folder plus optional Android-data and AML-internal ModLoader roots.
+- GitHub Actions build artifact: libDamzSkinAnimation64.so.
 
-## Runtime data folder
-Place animation files under the AML config directory: DamzMods/SkinAnimation/Animations/ . Example: BFYST.ifp.
+## Animation file locations
+Dedicated folder:
+`<AML config path>/DamzMods/SkinAnimation/Animations/BFYST.ifp`
+
+Optional ModLoader discovery roots:
+- `<Android data path>/ModLoader/`
+- `<AML internal mods path>/ModLoader/`
+
+The resolver recursively searches these roots for an exact filename match. It does not yet load or register the IFP.
 
 ## Important status
-This is the foundation only. Model-name detection from the live player ped, IFP parsing/loading, animation association mapping, ModLoader integration, combat/weapon group switching, and in-game testing are not implemented yet. A filename match alone does not prove that the internal IFP animation block/group is compatible.
+This is still a foundation build. Live player model-name detection, IFP parsing/loading, animation association mapping, combat/weapon group switching, UI, and in-game validation are not implemented. A filename match does not prove that the IFP's internal animation block/group is compatible with the skin.
 
 ## Build
-ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
+`ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk`
