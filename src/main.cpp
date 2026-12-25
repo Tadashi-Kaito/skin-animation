@@ -147,6 +147,10 @@ ON_MOD_LOAD() {
         LOGW("libGTASA.so handle is not available; live player detection and native IFP streaming remain disabled");
     } else {
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
+        ProbeGameSymbol(gameLib, "_ZNK7CEntity13GetModelIndexEv", "CEntity::GetModelIndex() const");
+        ProbeGameSymbol(gameLib, "_ZNK14CBaseModelInfo12GetModelNameEv", "CBaseModelInfo::GetModelName() const");
+        ProbeGameSymbol(gameLib, "_ZN10CModelInfo13GetModelInfoEi", "CModelInfo::GetModelInfo(int)");
+        ProbeGameSymbol(gameLib, "_ZN10CModelInfo13GetModelInfoEPKcPi", "CModelInfo::GetModelInfo(char const*, int*)");
         ProbeGameSymbol(gameLib, "_ZN10CStreaming14AddImageToListEPKcb", "CStreaming::AddImageToList(char const*, bool)");
         ProbeGameSymbol(gameLib, "_ZN10CStreaming15LoadCdDirectoryEPKci", "CStreaming::LoadCdDirectory(char const*, int)");
         ProbeGameSymbol(gameLib, "_Z12RwStreamOpen12RwStreamType18RwStreamAccessTypePKv", "RwStreamOpen");
