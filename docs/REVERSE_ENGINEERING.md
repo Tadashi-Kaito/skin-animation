@@ -53,3 +53,16 @@ The plugin currently provides filename discovery, header inspection, an AML boot
 ### Current safe boundary
 
 The repository now inspects ANP3 node types and preserves the animation-header hierarchy compression flag independently of per-node frame encodings. It still does not create or load a private renamed IFP block, instantiate a player-clump association group, attach associations, or manage streaming references. Those steps remain disabled until the exact installed Android 2.10 arm64 binary and callable ABI are verified.
+
+
+## Inline model accessors: confirmed source-level detail
+
+A targeted inspection of the Android 2.10 matching headers clarifies why the earlier model-info symbol probes were removed:
+
+- `CEntity::GetModelIndex() const` is defined inline in `src/Code/Core/Entity.h` and directly returns `m_nModelIndex`.
+- `CModelInfo::GetModelInfo(int32 index)` is defined inline in `src/Code/ModelInfo/ModelInfo.h` and directly indexes `ms_modelInfoPtrs[index]`.
+- `CBaseModelInfo::GetModelName()` is defined inline in `src/Code/ModelInfo/BaseModelInfo.h` and returns `m_modelName`.
+
+These source declarations do not imply standalone exported ELF symbols. A plugin cannot safely call them by inventing mangled names or by treating inline source as an exported ABI. The model-name path requires validated object layouts and safe access to the relevant fields/pointer table, or a verified exported wrapper from the exact installed binary. No such runtime access has been enabled.
+
+This confirms that the removed probes were not an appropriate way to establish model-info access. The remaining `FindPlayerPed` probe is only a dynamic-symbol availability check; it is not called and does not prove callback timing or object validity.
