@@ -8,7 +8,7 @@ namespace {
 constexpr uint32_t kMaxAnimations = 2500;
 constexpr uint32_t kMaxInfoBytes = 256;
 constexpr uint32_t kMaxNodesPerAnimation = 128;
-constexpr uint32_t kMaxKeysPerNode = 1000000;
+constexpr uint32_t kMaxKeysPerNode = 32767; // Native sequence stores this count in int16.
 constexpr uint64_t kMaxFileBytes = 64ull * 1024ull * 1024ull;
 constexpr size_t kNameBytes = 24;
 
@@ -153,11 +153,14 @@ bool InspectANP3Animations(const std::string& path,
             return Fail(error, "truncated ANP3 animation header");
         animation.nodeCount = ReadLE32(animHeader.data());
         const uint32_t allocationBytes = ReadLE32(animHeader.data() + 4);
+        const uint32_t animationFlags = ReadLE32(animHeader.data() + 8);
         if (animation.nodeCount == 0 || animation.nodeCount > kMaxNodesPerAnimation)
             return Fail(error, "ANP3 node count outside inspection limit");
+        animation.compressed = (animationFlags & 1u) != 0;
 
         uint64_t consumedKeyBytes = 0;
         animation.nodeNames.reserve(animation.nodeCount);
+        animation.nodes.reserve(animation.nodeCount);
         for (uint32_t node = 0; node < animation.nodeCount; ++node) {
             std::string nodeName;
             if (!ReadName24(file, nodeName))
@@ -168,11 +171,15 @@ bool InspectANP3Animations(const std::string& path,
                 return Fail(error, "truncated ANP3 node header");
             const uint32_t type = ReadLE32(nodeHeader.data());
             const uint32_t keyCount = ReadLE32(nodeHeader.data() + 4);
+            const int32_t boneTag = static_cast<int32_t>(ReadLE32(nodeHeader.data() + 8));
             const uint32_t frameBytes = KeyFrameSize(type);
             if (!frameBytes)
                 return Fail(error, "unsupported ANP3 keyframe type");
             if (keyCount == 0 || keyCount > kMaxKeysPerNode)
-                return Fail(error, "ANP3 keyframe count outside inspection limit");
+                return Fail(error, "ANP3 keyframe count exceeds native int16 limit");
+            const bool nodeCompressed = (type == 3 || type == 4);
+            if (nodeCompressed != animation.compressed)
+                return Fail(error, "ANP3 node compression type disagrees with animation flags");
 
             const uint64_t bytes = static_cast<uint64_t>(keyCount) * frameBytes;
             if (bytes > fileSize || consumedKeyBytes + bytes > allocationBytes)
@@ -184,7 +191,9 @@ bool InspectANP3Animations(const std::string& path,
             if (!file) return Fail(error, "failed to skip ANP3 keyframe data");
 
             consumedKeyBytes += bytes;
+            animation.keyframeCount += keyCount;
             animation.nodeNames.push_back(nodeName);
+            animation.nodes.push_back({nodeName, type, keyCount, boneTag});
         }
 
         if (consumedKeyBytes != allocationBytes)
