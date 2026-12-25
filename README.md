@@ -14,7 +14,7 @@ AML plugin foundation for GTA San Andreas Android 2.10 (arm64-v8a).
 - Non-invasive AML GetLib/GetSym availability probe for the candidate GTA player lookup symbol; the resolved address is not called or hooked.
 - GitHub Actions build artifact: libDamzSkinAnimation64.so.
 
-## Animation file locations
+## Plugin log file\n\nOn plugin load, the plugin attempts to create and append diagnostics to:\n`<AML config path>/DamzMods/SkinAnimation/DamzSkinAnimation.log`\n\nThe exact parent path is obtained from AML at runtime. The same messages are also sent to Android Logcat under tag `DamzSkinAnimation`. If the file cannot be created or opened, a warning is sent to Android Logcat.\n\n## Animation file locations
 
 Dedicated folder:
 `<AML config path>/DamzMods/SkinAnimation/Animations/WFYRI.ifp`
