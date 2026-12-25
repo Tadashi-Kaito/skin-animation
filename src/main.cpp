@@ -13,7 +13,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.5, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.6, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -118,10 +118,16 @@ static void AddPathIfValid(const char* basePath, const char* suffix, const char*
 
 static void ProbeGameSymbol(uintptr_t gameLib, const char* symbol, const char* label) {
     const uintptr_t address = aml->GetSym(gameLib, symbol);
-    if (address)
-        LOGI("%s dynamic symbol resolved at %p; runtime call is not enabled", label, reinterpret_cast<void*>(address));
-    else
+    if (address) {
+        // AML 1.4 exposes this non-invasive xDL metadata query. A zero size can
+        // mean the active loader does not provide symbol-size metadata; it is
+        // never treated as permission to read the symbol's target memory.
+        const size_t symbolSize = aml->GetSymSizeXDL(reinterpret_cast<void*>(address));
+        LOGI("%s dynamic symbol resolved at %p (xDL symbol size: %lu bytes); runtime call/read is not enabled",
+             label, reinterpret_cast<void*>(address), static_cast<unsigned long>(symbolSize));
+    } else {
         LOGW("%s is not exported in the dynamic symbol table", label);
+    }
 }
 
 ON_MOD_PRELOAD() {
