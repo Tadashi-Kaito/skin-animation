@@ -168,5 +168,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; only FindPlayerPed symbol availability is probed. Model-info access and live skin detection remain disabled pending verified Android 2.10 ABI.");
+    LOGI("Bootstrap ready. Resolver initialized; game symbol presence checks are diagnostic only and no game functions are called. Model-info access and live skin detection remain disabled pending verified Android 2.10 ABI.");
 }
