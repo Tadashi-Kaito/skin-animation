@@ -1,0 +1,73 @@
+#include "IFPInspector.h"
+
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <unistd.h>
+
+static void Put32(std::vector<unsigned char>& out, unsigned int value) {
+    out.push_back(static_cast<unsigned char>(value));
+    out.push_back(static_cast<unsigned char>(value >> 8));
+    out.push_back(static_cast<unsigned char>(value >> 16));
+    out.push_back(static_cast<unsigned char>(value >> 24));
+}
+static void PutName(std::vector<unsigned char>& out, const std::string& name,
+                    size_t width) {
+    assert(!name.empty() && name.size() < width);
+    out.insert(out.end(), name.begin(), name.end());
+    out.resize(out.size() + width - name.size(), 0);
+}
+static void Write(const std::string& path, const std::vector<unsigned char>& bytes) {
+    std::ofstream file(path, std::ios::binary);
+    assert(file.good());
+    file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    assert(file.good());
+}
+int main() {
+    char temp[] = "/tmp/damz_ifp_inspector_XXXXXX";
+    char* dir = mkdtemp(temp);
+    assert(dir != nullptr);
+    const std::string base(dir);
+    const std::string anp2 = base + "/bfyst.ifp";
+    const std::string legacy = base + "/legacy.ifp";
+    const std::string broken = base + "/broken.ifp";
+
+    std::vector<unsigned char> modern{'A','N','P','2'};
+    Put32(modern, 0);
+    PutName(modern, "BFYST", 24);
+    Put32(modern, 17);
+    Write(anp2, modern);
+
+    IFPMetadata meta;
+    std::string error;
+    assert(InspectIFPHeader(anp2, meta, &error));
+    assert(meta.format == "ANP2");
+    assert(meta.blockName == "BFYST");
+    assert(meta.animationCount == 17);
+
+    std::vector<unsigned char> old{'A','N','P','K'};
+    Put32(old, 0);
+    old.insert(old.end(), {'I','N','F','O'});
+    Put32(old, 12);
+    Put32(old, 3);
+    old.insert(old.end(), {'p','e','d',0});
+    Write(legacy, old);
+    assert(InspectIFPHeader(legacy, meta, &error));
+    assert(meta.format == "ANPK/INFO");
+    assert(meta.blockName == "ped");
+    assert(meta.animationCount == 3);
+
+    Write(broken, std::vector<unsigned char>{'A','N','P','2',0,0});
+    assert(!InspectIFPHeader(broken, meta, &error));
+    assert(!error.empty());
+    assert(!InspectIFPHeader(base + "/missing.ifp", meta, &error));
+
+    std::remove(anp2.c_str());
+    std::remove(legacy.c_str());
+    std::remove(broken.c_str());
+    rmdir(base.c_str());
+    std::puts("IFPInspector tests passed");
+    return 0;
+}
