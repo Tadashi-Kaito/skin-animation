@@ -22,35 +22,39 @@ static void AddPathIfValid(const char* basePath, const char* suffix, const char*
     LOGI("Animation search root (%s): %s", label, path.c_str());
 }
 
+static void ProbeGameSymbol(uintptr_t gameLib, const char* symbol, const char* label) {
+    const uintptr_t address = aml->GetSym(gameLib, symbol);
+    if (address) {
+        LOGI("%s dynamic symbol resolved at %p; runtime call is not enabled",
+             label, reinterpret_cast<void*>(address));
+    } else {
+        LOGW("%s is not exported in the dynamic symbol table", label);
+    }
+}
+
 ON_MOD_LOAD() {
     if (!aml) {
         LOGW("AML interface unavailable; plugin bootstrap aborted");
         return;
     }
 
-    // Safe symbol-availability probe only: do not call or hook the result here.
+    // Read-only symbol availability probes. No function pointer is called or hooked.
     const uintptr_t gameLib = aml->GetLib("libGTASA.so");
     if (!gameLib) {
-        LOGW("libGTASA.so handle is not available; live player detection remains disabled");
+        LOGW("libGTASA.so handle is not available; live player detection and native IFP streaming remain disabled");
     } else {
-        const uintptr_t findPlayerPedSym = aml->GetSym(gameLib, "_Z13FindPlayerPedi");
-        if (findPlayerPedSym) {
-            LOGI("FindPlayerPed(int) dynamic symbol resolved at %p; runtime call is not enabled",
-                 reinterpret_cast<void*>(findPlayerPedSym));
-        } else {
-            LOGW("FindPlayerPed(int) is not exported in the dynamic symbol table; no guessed offset will be used");
-        }
+        ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming14AddImageToListEPKcb", "CStreaming::AddImageToList(char const*, bool)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming15LoadCdDirectoryEPKci", "CStreaming::LoadCdDirectory(char const*, int)");
     }
 
     g_skinResolver.ClearRoots();
     g_skinResolver.SetRecursive(true);
 
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
-    // AML 1.4 GetAndroidDataPath() points inside /files. The external mod
-    // directory is a sibling of /files and must be based on GetAndroidDataRootPath().
+    // AML 1.4 external mods live at <Android data root>/mods, not under /files.
     AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
-    // GetInternalModsPath() already returns the internal mod root; do not
-    // append an assumed ModLoader subdirectory.
+    // GetInternalModsPath() already returns the internal mods root.
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
     LOGI("Bootstrap ready. Resolver initialized; live skin detection and IFP registration are not enabled yet.");
