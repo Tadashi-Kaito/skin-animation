@@ -54,6 +54,9 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
     // AML 1.4 external mods live at <Android data root>/mods, not under /files.
     AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
+    // Android Mod Loader commonly stores streamed assets under files/modloader.
+    // This is discovery only; it does not register loose IFP files with GTA streaming.
+    AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     // GetInternalModsPath() already returns the internal mods root.
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
