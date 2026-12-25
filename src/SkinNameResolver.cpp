@@ -48,15 +48,32 @@ void ScanDirectory(const std::string& directory, const std::string& wanted,
 }
 }
 
-void SkinNameResolver::SetRoot(const std::string& root) { m_root = root; }
+void SkinNameResolver::SetRoot(const std::string& root) {
+    ClearRoots();
+    AddRoot(root);
+}
+
+void SkinNameResolver::AddRoot(const std::string& root) {
+    if (root.empty()) return;
+    if (std::find(m_roots.begin(), m_roots.end(), root) == m_roots.end())
+        m_roots.push_back(root);
+}
+
+void SkinNameResolver::ClearRoots() { m_roots.clear(); }
 void SkinNameResolver::SetRecursive(bool enabled) { m_recursive = enabled; }
 
 std::vector<std::string> SkinNameResolver::FindMatchingIFPs(const std::string& modelName) const {
     std::vector<std::string> matches;
-    if (m_root.empty() || modelName.empty() || !IsDirectory(m_root)) return matches;
+    if (modelName.empty()) return matches;
 
-    ScanDirectory(m_root, Upper(modelName), m_recursive, 0, matches);
+    const std::string wanted = Upper(modelName);
+    for (const std::string& root : m_roots) {
+        if (IsDirectory(root))
+            ScanDirectory(root, wanted, m_recursive, 0, matches);
+    }
+
     std::sort(matches.begin(), matches.end());
+    matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
     return matches;
 }
 
