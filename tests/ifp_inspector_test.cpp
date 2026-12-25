@@ -31,6 +31,7 @@ int main() {
     assert(dir != nullptr);
     const std::string base(dir);
     const std::string anp2 = base + "/bfyst.ifp";
+    const std::string anp3 = base + "/cj.ifp";
     const std::string legacy = base + "/legacy.ifp";
     const std::string broken = base + "/broken.ifp";
 
@@ -46,6 +47,16 @@ int main() {
     assert(meta.format == "ANP2");
     assert(meta.blockName == "BFYST");
     assert(meta.animationCount == 17);
+
+    std::vector<unsigned char> modern3{'A','N','P','3'};
+    Put32(modern3, 0);
+    PutName(modern3, "CJ", 24);
+    Put32(modern3, 9);
+    Write(anp3, modern3);
+    assert(InspectIFPHeader(anp3, meta, &error));
+    assert(meta.format == "ANP3");
+    assert(meta.blockName == "CJ");
+    assert(meta.animationCount == 9);
 
     // ANPK INFO payload length is 6 bytes, with 2 bytes of 4-byte alignment.
     std::vector<unsigned char> old{'A','N','P','K'};
@@ -66,6 +77,7 @@ int main() {
     assert(!InspectIFPHeader(base + "/missing.ifp", meta, &error));
 
     std::remove(anp2.c_str());
+    std::remove(anp3.c_str());
     std::remove(legacy.c_str());
     std::remove(broken.c_str());
     rmdir(base.c_str());
