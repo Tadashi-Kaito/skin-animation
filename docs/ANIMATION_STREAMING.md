@@ -121,3 +121,8 @@ The repository now includes `RewriteANP23BlockName` as a host-testable preparati
 This helper does **not** register the renamed block with GTA, allocate native animation-pool slots, create associations, or guarantee that the game can unload it. The next native milestone still requires a verified RenderWare stream entry point, game-thread execution, available animation/block pool capacity, a per-skin association strategy, and cleanup/reference accounting. The helper must not be wired into runtime loading until those are established.
 
 Reference source for the block lookup and load behavior: `src/Code/Animation/AnimManager.cpp` in https://github.com/Almamu/gtasa-android-matching (GTA SA Android 2.10 matching project).
+
+
+## Additional native entry-point diagnostics
+
+The bootstrap now probes (but does not call or hook) the RenderWare stream open/close symbols, the Android 2.10 matching-source signatures for `CAnimManager::LoadAnimFile`, block/hierarchy lookup, hierarchy-based blending, and the animation/block pool globals. These log entries only establish whether a name is present in the dynamic symbol table. They do not prove the address, object layout, pool capacity, game-thread timing, or unload lifecycle is safe. No runtime loader is enabled by these probes.
