@@ -19,7 +19,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.3.0, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.4.0, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -63,8 +63,6 @@ using GetAnimationBlockIndexFn = int (*)(const char*);
 using GetAnimationByBlockFn = void* (*)(const char*, const void*);
 using AddAnimBlockRefFn = void (*)(int);
 using BlendAnimationHierFn = void* (*)(void*, void*, int, float);
-using BlendAnimationGroupFn = void* (*)(void*, int, int, float);
-using AddAnimationGroupFn = void* (*)(void*, int, int);
 using StreamingVoidFn = void (*)();
 
 static RwStreamOpenFn g_rwStreamOpen = nullptr;
@@ -78,6 +76,11 @@ static BlendAnimationHierFn g_blendAnimationHier = nullptr;
 static StreamingVoidFn g_imGonnaUseStreamingMemory = nullptr;
 static StreamingVoidFn g_haveUsedStreamingMemory = nullptr;
 static std::vector<std::string> g_loadedPrivateBlocks;
+using BlendAnimationGroupFn = void* (*)(void*, int, int, float);
+using AddAnimationGroupFn = void* (*)(void*, int, int);
+using AddAnimationAndSyncGroupFn = void* (*)(void*, void*, int, int);
+using GetAnimAssociationByIdFn = void* (*)(int, int);
+
 static void* g_vanillaPedBlock = nullptr;
 static void* g_activeCustomBlock = nullptr;
 static int g_activeCustomBlockIndex = -1;
@@ -86,6 +89,15 @@ static void* g_lastVerifiedPlayerClump = nullptr;
 static void* g_originalBlendAnimationHier = nullptr;
 static void* g_originalBlendAnimationGroup = nullptr;
 static void* g_originalAddAnimationGroup = nullptr;
+static void* g_originalAddAnimationAndSyncGroup = nullptr;
+static GetAnimAssociationByIdFn g_getAnimAssociationById = nullptr;
+
+// Runtime-discovered byte offset of m_pHierarchy inside the static/template
+// association returned by CAnimManager::GetAnimAssociation(AssocGroupId, AnimationId).
+static size_t g_assocHierOffset = 0;
+static bool g_assocHierOffsetKnown = false;
+static bool g_loggedAssocProbe = false;
+static int g_groupSwapDepth = 0;
 
 // Maps vanilla CAnimBlendHierarchy* (from "ped") -> custom CAnimBlendHierarchy*
 // for each loaded private block, keyed by block name.
@@ -94,6 +106,8 @@ static std::unordered_map<const void*, void*> g_activeHierarchyMap;
 static unsigned int g_loggedReplacedCount = 0;
 static unsigned int g_loggedGroupBlendCount = 0;
 static unsigned int g_loggedGroupAddCount = 0;
+static unsigned int g_loggedGroupSyncCount = 0;
+static unsigned int g_loggedGroupSwapCount = 0;
 
 static void WritePluginLog(int priority, const char* level, const char* format, ...);
 static bool SafeReadMemory(void* destination, const void* source, size_t size);
@@ -163,6 +177,33 @@ static bool IsReadableRange(const void* pointer, size_t size) {
     return readable;
 }
 
+static bool IsWritableRange(const void* pointer, size_t size) {
+    if (!pointer || size == 0) return false;
+    const uintptr_t taggedAddress = reinterpret_cast<uintptr_t>(pointer);
+    const uintptr_t address = taggedAddress & static_cast<uintptr_t>(0x00FFFFFFFFFFFFFFULL);
+    if (!address || address > UINTPTR_MAX - size) return false;
+    const uintptr_t rangeEnd = address + size;
+
+    FILE* maps = fopen("/proc/self/maps", "r");
+    if (!maps) return false;
+
+    bool writable = false;
+    char line[512];
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long long start = 0, end = 0;
+        char permissions[5] = {};
+        if (sscanf(line, "%llx-%llx %4s", &start, &end, permissions) == 3 &&
+            permissions[0] == 'r' && permissions[1] == 'w' &&
+            address >= static_cast<uintptr_t>(start) &&
+            rangeEnd <= static_cast<uintptr_t>(end)) {
+            writable = true;
+            break;
+        }
+    }
+    fclose(maps);
+    return writable;
+}
+
 static bool SafeReadMemory(void* destination, const void* source, size_t size) {
     if (!destination || !IsReadableRange(source, size)) return false;
     memcpy(destination, source, size);
@@ -216,6 +257,8 @@ static size_t BuildAndActivateHierarchyMap(
     g_loggedReplacedCount = 0;
     g_loggedGroupBlendCount = 0;
     g_loggedGroupAddCount = 0;
+    g_loggedGroupSyncCount = 0;
+    g_loggedGroupSwapCount = 0;
     return blockMap.size();
 }
 
@@ -236,24 +279,132 @@ static void* HookedBlendAnimationHier(void* clump, void* hierarchy, int flags, f
     return reinterpret_cast<BlendAnimationHierFn>(g_originalBlendAnimationHier)(clump, hierarchy, flags, delta);
 }
 
+// Temporarily swaps the hierarchy pointer on the shared template association
+// for the duration of a single main-thread call for the verified player clump,
+// restoring the original vanilla pointer immediately before returning so NPCs
+// and unmapped animations remain 100% untouched.
+struct ScopedGroupHierarchySwap {
+    void** slot = nullptr;
+    void* originalHier = nullptr;
+    bool active = false;
+
+    ScopedGroupHierarchySwap(const char* hookName, void* clump, int assocGroup, int animId) {
+        if (g_groupSwapDepth > 0) return;
+        if (!clump || clump != g_lastVerifiedPlayerClump) return;
+        if (!g_activeCustomBlock || g_activeHierarchyMap.empty() || !g_getAnimAssociationById) return;
+
+        void* baseAssoc = g_getAnimAssociationById(assocGroup, animId);
+        if (!baseAssoc) return;
+
+        const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(baseAssoc);
+        if (!g_assocHierOffsetKnown) {
+            void* foundVanilla = nullptr;
+            void* foundCustom = nullptr;
+            size_t foundOffset = 0;
+            for (size_t off = 0; off <= 64u; off += sizeof(void*)) {
+                void* candidate = nullptr;
+                if (!SafeReadMemory(&candidate, reinterpret_cast<const void*>(baseAddr + off), sizeof(candidate))) {
+                    break;
+                }
+                auto it = g_activeHierarchyMap.find(candidate);
+                if (it != g_activeHierarchyMap.end() && it->second) {
+                    foundVanilla = candidate;
+                    foundCustom = it->second;
+                    foundOffset = off;
+                    break;
+                }
+            }
+            if (foundVanilla && foundCustom) {
+                g_assocHierOffset = foundOffset;
+                g_assocHierOffsetKnown = true;
+                WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                    "Discovered CAnimBlendAssociation::m_pHierarchy offset=%zu via %s(group=%d, animId=%d): baseAssoc=%p, vanilla=%p -> custom=%p.",
+                    foundOffset, hookName, assocGroup, animId, baseAssoc, foundVanilla, foundCustom);
+            } else if (!g_loggedAssocProbe) {
+                g_loggedAssocProbe = true;
+                char slotsHex[256] = {};
+                size_t pos = 0;
+                for (size_t off = 0; off <= 48u && pos + 24 < sizeof(slotsHex); off += sizeof(void*)) {
+                    void* candidate = nullptr;
+                    if (!SafeReadMemory(&candidate, reinterpret_cast<const void*>(baseAddr + off), sizeof(candidate))) break;
+                    pos += static_cast<size_t>(snprintf(slotsHex + pos, sizeof(slotsHex) - pos, "+%zu=%p ", off, candidate));
+                }
+                WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                    "Assoc probe miss on %s(group=%d, animId=%d) baseAssoc=%p: %s",
+                    hookName, assocGroup, animId, baseAssoc, slotsHex);
+            }
+        }
+
+        if (!g_assocHierOffsetKnown) return;
+
+        void* candidateSlot = reinterpret_cast<void*>(baseAddr + g_assocHierOffset);
+        void* vanillaHier = nullptr;
+        if (!SafeReadMemory(&vanillaHier, candidateSlot, sizeof(vanillaHier)) || !vanillaHier) return;
+
+        auto it = g_activeHierarchyMap.find(vanillaHier);
+        if (it == g_activeHierarchyMap.end() || !it->second) return;
+
+        if (!IsWritableRange(candidateSlot, sizeof(void*))) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Group swap skipped on %s(group=%d, animId=%d): slot %p is not writable.",
+                hookName, assocGroup, animId, candidateSlot);
+            return;
+        }
+
+        slot = reinterpret_cast<void**>(candidateSlot);
+        originalHier = vanillaHier;
+        *slot = it->second;
+        active = true;
+        ++g_groupSwapDepth;
+
+        if (g_loggedGroupSwapCount < 24) {
+            ++g_loggedGroupSwapCount;
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Group swap [%s]: %s(group=%d, animId=%d) hier %p -> %p [%u/24].",
+                g_activeCustomModel.c_str(), hookName, assocGroup, animId,
+                vanillaHier, it->second, g_loggedGroupSwapCount);
+        }
+    }
+
+    ~ScopedGroupHierarchySwap() {
+        if (active && slot) {
+            *slot = originalHier;
+            --g_groupSwapDepth;
+        }
+    }
+};
+
 static void* HookedBlendAnimationGroup(void* clump, int assocGroup, int animId, float delta) {
-    if (clump && clump == g_lastVerifiedPlayerClump && g_activeCustomBlock && g_loggedGroupBlendCount < 12) {
+    if (clump && clump == g_lastVerifiedPlayerClump && g_activeCustomBlock && g_loggedGroupBlendCount < 8) {
         ++g_loggedGroupBlendCount;
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
-            "Group observe [%s]: BlendAnimation(group=%d, animId=%d, delta=%.2f) [%u/12].",
+            "Group observe [%s]: BlendAnimation(group=%d, animId=%d, delta=%.2f) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, delta, g_loggedGroupBlendCount);
     }
+    ScopedGroupHierarchySwap swap("BlendAnimation", clump, assocGroup, animId);
     return reinterpret_cast<BlendAnimationGroupFn>(g_originalBlendAnimationGroup)(clump, assocGroup, animId, delta);
 }
 
 static void* HookedAddAnimationGroup(void* clump, int assocGroup, int animId) {
-    if (clump && clump == g_lastVerifiedPlayerClump && g_activeCustomBlock && g_loggedGroupAddCount < 12) {
+    if (clump && clump == g_lastVerifiedPlayerClump && g_activeCustomBlock && g_loggedGroupAddCount < 8) {
         ++g_loggedGroupAddCount;
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
-            "Group observe [%s]: AddAnimation(group=%d, animId=%d) [%u/12].",
+            "Group observe [%s]: AddAnimation(group=%d, animId=%d) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, g_loggedGroupAddCount);
     }
+    ScopedGroupHierarchySwap swap("AddAnimation", clump, assocGroup, animId);
     return reinterpret_cast<AddAnimationGroupFn>(g_originalAddAnimationGroup)(clump, assocGroup, animId);
+}
+
+static void* HookedAddAnimationAndSyncGroup(void* clump, void* assocToSync, int assocGroup, int animId) {
+    if (clump && clump == g_lastVerifiedPlayerClump && g_activeCustomBlock && g_loggedGroupSyncCount < 8) {
+        ++g_loggedGroupSyncCount;
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Group observe [%s]: AddAnimationAndSync(group=%d, animId=%d) [%u/8].",
+            g_activeCustomModel.c_str(), assocGroup, animId, g_loggedGroupSyncCount);
+    }
+    ScopedGroupHierarchySwap swap("AddAnimationAndSync", clump, assocGroup, animId);
+    return reinterpret_cast<AddAnimationAndSyncGroupFn>(g_originalAddAnimationAndSyncGroup)(clump, assocToSync, assocGroup, animId);
 }
 
 static bool IsPrivateBlockLoaded(const std::string& blockName) {
@@ -882,6 +1033,7 @@ ON_MOD_LOAD() {
         g_getAnimationByBlock = reinterpret_cast<GetAnimationByBlockFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock"));
         g_addAnimBlockRef = reinterpret_cast<AddAnimBlockRefFn>(aml->GetSym(gameLib, "_ZN12CAnimManager15AddAnimBlockRefEi"));
         g_blendAnimationHier = reinterpret_cast<BlendAnimationHierFn>(aml->GetSym(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif"));
+        g_getAnimAssociationById = reinterpret_cast<GetAnimAssociationByIdFn>(aml->GetSym(gameLib, "_ZN12CAnimManager18GetAnimAssociationE12AssocGroupId11AnimationId"));
         g_imGonnaUseStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming25ImGonnaUseStreamingMemoryEv"));
         g_haveUsedStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming24IHaveUsedStreamingMemoryEv"));
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
@@ -941,7 +1093,7 @@ ON_MOD_LOAD() {
             if (aml->Hook(reinterpret_cast<void*>(blendGroupAddr),
                           reinterpret_cast<void*>(&HookedBlendAnimationGroup),
                           &g_originalBlendAnimationGroup)) {
-                LOGI("Observer hook installed on CAnimManager::BlendAnimation(group).");
+                LOGI("Group override hook installed on CAnimManager::BlendAnimation(group).");
             }
         }
         const uintptr_t addGroupAddr = aml->GetSym(gameLib, "_ZN12CAnimManager12AddAnimationEP7RpClump12AssocGroupId11AnimationId");
@@ -949,7 +1101,15 @@ ON_MOD_LOAD() {
             if (aml->Hook(reinterpret_cast<void*>(addGroupAddr),
                           reinterpret_cast<void*>(&HookedAddAnimationGroup),
                           &g_originalAddAnimationGroup)) {
-                LOGI("Observer hook installed on CAnimManager::AddAnimation(group).");
+                LOGI("Group override hook installed on CAnimManager::AddAnimation(group).");
+            }
+        }
+        const uintptr_t addSyncAddr = aml->GetSym(gameLib, "_ZN12CAnimManager19AddAnimationAndSyncEP7RpClumpP21CAnimBlendAssociation12AssocGroupId11AnimationId");
+        if (addSyncAddr) {
+            if (aml->Hook(reinterpret_cast<void*>(addSyncAddr),
+                          reinterpret_cast<void*>(&HookedAddAnimationAndSyncGroup),
+                          &g_originalAddAnimationAndSyncGroup)) {
+                LOGI("Group override hook installed on CAnimManager::AddAnimationAndSync(group).");
             }
         }
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager17RegisterAnimBlockEPKc", "CAnimManager::RegisterAnimBlock(char const*)");
@@ -975,5 +1135,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and per-skin hierarchy override are enabled with automatic vanilla fallback.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and per-skin hierarchy + group-association override (with runtime m_pHierarchy discovery and automatic vanilla fallback) are enabled.");
 }
