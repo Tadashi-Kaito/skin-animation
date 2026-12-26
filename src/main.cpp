@@ -38,6 +38,8 @@ static uintptr_t g_numAnimationsAddress = 0;
 static uintptr_t g_numAnimBlocksAddress = 0;
 static size_t g_numAnimationsSymbolSize = 0;
 static size_t g_numAnimBlocksSymbolSize = 0;
+static uintptr_t g_clumpOffsetAddress = 0;
+static size_t g_clumpOffsetSymbolSize = 0;
 static int16_t g_lastObservedModelIndex = -1;
 static std::string g_lastObservedModelName;
 static bool g_loggedModelReadFailure = false;
@@ -189,6 +191,58 @@ static void InspectMatchedIFP(const std::string& modelName, const std::string& p
     }
     WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight complete for %s; no game animation pools, streaming tables, or player associations were modified.", modelName.c_str());
 }
+static void ProbePlayerClump(void* candidateRwObject) {
+    if (!candidateRwObject || !IsReadableRange(candidateRwObject, sizeof(uint32_t))) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Player clump probe skipped: candidate RenderWare object is not mapped.");
+        return;
+    }
+
+    // RpClump begins with RwObject; its first byte is the RenderWare object type.
+    // rpCLUMP is 2 in the matching Android 2.10 SDK. Do not call game functions
+    // or follow plugin pointers unless the candidate passes this basic check.
+    uint8_t rwType = 0xFF;
+    if (!SafeReadMemory(&rwType, candidateRwObject, sizeof(rwType))) return;
+    if (rwType != 2) {
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Player RenderWare object type=%u (expected rpCLUMP=2); clump plugin probe skipped.", rwType);
+        return;
+    }
+
+    if (!g_clumpOffsetAddress || g_clumpOffsetSymbolSize != sizeof(int32_t)) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Player object is rpCLUMP, but ClumpOffset is unavailable or not an exact 4-byte symbol; plugin-data probe skipped.");
+        return;
+    }
+
+    int32_t clumpOffset = -1;
+    if (!SafeReadMemory(&clumpOffset, reinterpret_cast<const void*>(g_clumpOffsetAddress), sizeof(clumpOffset)) ||
+        clumpOffset < 0 || clumpOffset > 0x100000) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Player object is rpCLUMP, but ClumpOffset value is unreadable or outside the conservative range; plugin-data probe skipped.");
+        return;
+    }
+
+    const uintptr_t clumpAddress = reinterpret_cast<uintptr_t>(candidateRwObject);
+    if (clumpAddress > UINTPTR_MAX - static_cast<uintptr_t>(clumpOffset) - sizeof(void*)) return;
+    void* blendData = nullptr;
+    const void* pluginSlot = reinterpret_cast<const void*>(clumpAddress + static_cast<uintptr_t>(clumpOffset));
+    if (!SafeReadMemory(&blendData, pluginSlot, sizeof(blendData)) || !blendData) {
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "rpCLUMP verified; ClumpOffset=%d, animation-plugin data pointer is null or unreadable.", clumpOffset);
+        return;
+    }
+
+    // ListLink is two pointers on ARM64 (16 bytes); m_numBones follows it.
+    // This remains a bounded, read-only ABI probe; no animation function is called.
+    int32_t numBones = -1;
+    const uintptr_t dataAddress = reinterpret_cast<uintptr_t>(blendData);
+    if (dataAddress > UINTPTR_MAX - 16u ||
+        !SafeReadMemory(&numBones, reinterpret_cast<const void*>(dataAddress + 16u), sizeof(numBones))) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "rpCLUMP animation-plugin data pointer=%p is mapped, but bone-count field is unreadable.", blendData);
+        return;
+    }
+
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Player clump ABI probe: type=rpCLUMP, ClumpOffset=%d, pluginData=%p, numBones=%d, plausible=%d. Read-only; no RenderWare or animation APIs called.",
+        clumpOffset, blendData, numBones, (numBones > 0 && numBones <= 256) ? 1 : 0);
+}
+
 static void ObservePlayerModel(void* player) {
     if (!player || !g_modelInfoTable || g_modelInfoTableSize < 20000u * sizeof(uintptr_t))
         return;
@@ -230,6 +284,7 @@ static void ObservePlayerModel(void* player) {
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
         "Player RenderWare-object probe: fieldOffset=32, fieldReadable=%d, candidate=%p, targetMapped=%d; pointer-only diagnostic.",
         rwObjectFieldRead ? 1 : 0, candidateRwObject, rwObjectTargetReadable ? 1 : 0);
+    if (rwObjectTargetReadable) ProbePlayerClump(candidateRwObject);
 
     void* modelInfo = nullptr;
     const uintptr_t entryAddress = g_modelInfoTable + static_cast<uintptr_t>(modelIndex) * sizeof(uintptr_t);
@@ -459,6 +514,9 @@ ON_MOD_LOAD() {
             ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_modelInfoTable)) : 0;
         g_numAnimationsAddress = aml->GetSym(gameLib, "_ZN12CAnimManager16ms_numAnimationsE");
         g_numAnimBlocksAddress = aml->GetSym(gameLib, "_ZN12CAnimManager16ms_numAnimBlocksE");
+        g_clumpOffsetAddress = aml->GetSym(gameLib, "ClumpOffset");
+        g_clumpOffsetSymbolSize = g_clumpOffsetAddress
+            ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_clumpOffsetAddress)) : 0;
         g_numAnimationsSymbolSize = g_numAnimationsAddress
             ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_numAnimationsAddress)) : 0;
         g_numAnimBlocksSymbolSize = g_numAnimBlocksAddress
