@@ -1162,6 +1162,31 @@ static void ObservePlayerModel(void* player) {
     }
 }
 
+static void SyncSkinAnimationOverlayState() {
+    // Publish game-thread observations to the render-thread UI. The UI currently
+    // reads this state only; do not expose raw game pointers to ImGui.
+    g_uiState.activeModelIndex = g_lastObservedModelIndex;
+    g_uiState.activeModelName = g_lastObservedModelName.empty() ? "none" : g_lastObservedModelName;
+    g_uiState.activePrivateBlock = g_activeCustomBlockName;
+    g_uiState.activeBlockIndex = g_activeCustomBlockIndex;
+    g_uiState.activeMappedAnims = static_cast<uint32_t>(g_activeHierarchyMap.size());
+    g_uiState.customActive = g_activeCustomBlock != nullptr &&
+        !g_activeHierarchyMap.empty() && !g_activeCustomBlockName.empty();
+
+    int32_t blocks = -1;
+    int32_t animations = -1;
+    if (g_numAnimBlocksAddress && g_numAnimBlocksSymbolSize == sizeof(int32_t) &&
+        SafeReadMemory(&blocks, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocks)) &&
+        blocks >= 0 && blocks <= kMaxAnimBlocks) {
+        g_uiState.poolBlocksUsed = blocks;
+    }
+    if (g_numAnimationsAddress && g_numAnimationsSymbolSize == sizeof(int32_t) &&
+        SafeReadMemory(&animations, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animations)) &&
+        animations >= 0 && animations <= kMaxAnimHierarchies) {
+        g_uiState.poolAnimsUsed = animations;
+    }
+}
+
 static void HookedGameProcess() {
     if (g_originalGameProcess) {
         reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
@@ -1195,6 +1220,7 @@ static void HookedGameProcess() {
     if (++g_modelProbeFrames >= 30) {
         g_modelProbeFrames = 0;
         ObservePlayerModel(player);
+        SyncSkinAnimationOverlayState();
     }
 }
 
