@@ -18,7 +18,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.8, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.9, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -44,6 +44,35 @@ static int16_t g_lastObservedModelIndex = -1;
 static std::string g_lastObservedModelName;
 static bool g_loggedModelReadFailure = false;
 static unsigned int g_modelProbeFrames = 0;
+
+struct RwMemory {
+    uint8_t* start;
+    uint32_t length;
+};
+
+static constexpr int kRwStreamMemory = 3;
+static constexpr int kRwStreamRead = 1;
+static constexpr size_t kMaxPrivateIfpBytes = 64u * 1024u * 1024u;
+
+using RwStreamOpenFn = void* (*)(int, int, const void*);
+using RwStreamCloseFn = int (*)(void*, void*);
+using LoadAnimFileStreamFn = void (*)(void*, bool, const char (*)[32]);
+using GetAnimationBlockFn = void* (*)(const char*);
+using GetAnimationBlockIndexFn = int (*)(const char*);
+using GetAnimationByBlockFn = void* (*)(const char*, const void*);
+using AddAnimBlockRefFn = void (*)(int);
+using StreamingVoidFn = void (*)();
+
+static RwStreamOpenFn g_rwStreamOpen = nullptr;
+static RwStreamCloseFn g_rwStreamClose = nullptr;
+static LoadAnimFileStreamFn g_loadAnimFile = nullptr;
+static GetAnimationBlockFn g_getAnimBlock = nullptr;
+static GetAnimationBlockIndexFn g_getAnimBlockIndex = nullptr;
+static GetAnimationByBlockFn g_getAnimationByBlock = nullptr;
+static AddAnimBlockRefFn g_addAnimBlockRef = nullptr;
+static StreamingVoidFn g_imGonnaUseStreamingMemory = nullptr;
+static StreamingVoidFn g_haveUsedStreamingMemory = nullptr;
+static std::vector<std::string> g_loadedPrivateBlocks;
 
 static void WritePluginLog(int priority, const char* level, const char* format, ...);
 static bool SafeReadMemory(void* destination, const void* source, size_t size);
@@ -135,31 +164,181 @@ static std::string MakePrivateBlockName(const std::string& modelName) {
     return std::string("D") + prefix + suffix;
 }
 
-static void PrepareIsolatedIFPCopy(const std::string& modelName, const std::string& sourcePath) {
-    if (!aml) return;
+static bool IsPrivateBlockLoaded(const std::string& blockName) {
+    for (const auto& name : g_loadedPrivateBlocks) {
+        if (name == blockName) return true;
+    }
+    return false;
+}
+
+static bool ReadFileBytesBounded(const std::string& path, std::vector<uint8_t>& out, size_t maxBytes, std::string* error) {
+    out.clear();
+    FILE* file = fopen(path.c_str(), "rb");
+    if (!file) {
+        if (error) *error = "cannot open file";
+        return false;
+    }
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        if (error) *error = "seek end failed";
+        return false;
+    }
+    const long fileSize = ftell(file);
+    if (fileSize <= 0 || static_cast<size_t>(fileSize) > maxBytes) {
+        fclose(file);
+        if (error) *error = "invalid or oversized file";
+        return false;
+    }
+    if (fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        if (error) *error = "seek start failed";
+        return false;
+    }
+    out.resize(static_cast<size_t>(fileSize));
+    const size_t readBytes = fread(out.data(), 1, out.size(), file);
+    fclose(file);
+    if (readBytes != out.size()) {
+        out.clear();
+        if (error) *error = "short read";
+        return false;
+    }
+    return true;
+}
+
+static void TryLoadPrivateIFP(
+    const std::string& modelName,
+    const std::string& blockName,
+    const std::string& preparedPath,
+    uint32_t requiredHierarchies,
+    const std::vector<IFPAnimationInfo>& animations) {
+    if (blockName == "ped" || blockName == "PED" || blockName.empty()) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader aborted: invalid/colliding block name '%s'.", blockName.c_str());
+        return;
+    }
+    if (IsPrivateBlockLoaded(blockName)) {
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Safe loader: private block %s for %s is already loaded in memory.", blockName.c_str(), modelName.c_str());
+        return;
+    }
+    if (!g_rwStreamOpen || !g_rwStreamClose || !g_loadAnimFile ||
+        !g_getAnimBlock || !g_getAnimBlockIndex || !g_getAnimationByBlock ||
+        !g_addAnimBlockRef || !g_imGonnaUseStreamingMemory || !g_haveUsedStreamingMemory) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader skipped for %s: one or more required native symbols are missing.", modelName.c_str());
+        return;
+    }
+    if (!g_numAnimationsAddress || !g_numAnimBlocksAddress ||
+        g_numAnimationsSymbolSize != sizeof(int32_t) ||
+        g_numAnimBlocksSymbolSize != sizeof(int32_t)) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader skipped for %s: pool counter symbols are unavailable.", modelName.c_str());
+        return;
+    }
+
+    int32_t blocksBefore = -1;
+    int32_t animsBefore = -1;
+    if (!SafeReadMemory(&blocksBefore, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocksBefore)) ||
+        !SafeReadMemory(&animsBefore, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsBefore))) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader skipped for %s: cannot safely read pool counters.", modelName.c_str());
+        return;
+    }
+
+    std::string budgetReason;
+    if (!CanFitPrivateIFP(blocksBefore, animsBefore, requiredHierarchies, &budgetReason)) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader blocked for %s: %s.", modelName.c_str(), budgetReason.c_str());
+        return;
+    }
+
+    const int existingIndex = g_getAnimBlockIndex(blockName.c_str());
+    if (existingIndex >= 0) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader aborted: block %s already exists at index %d.", blockName.c_str(), existingIndex);
+        return;
+    }
+
+    std::vector<uint8_t> payload;
+    std::string readError;
+    if (!ReadFileBytesBounded(preparedPath, payload, kMaxPrivateIfpBytes, &readError)) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader failed to read %s: %s.", preparedPath.c_str(), readError.c_str());
+        return;
+    }
+
+    RwMemory memInfo {};
+    memInfo.start = payload.data();
+    memInfo.length = static_cast<uint32_t>(payload.size());
+    void* stream = g_rwStreamOpen(kRwStreamMemory, kRwStreamRead, &memInfo);
+    if (!stream) {
+        WritePluginLog(ANDROID_LOG_ERROR, "ERROR", "Safe loader failed: RwStreamOpen returned null for %s (%zu bytes).", blockName.c_str(), payload.size());
+        return;
+    }
+
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Safe loader calling LoadAnimFile for model=%s, block=%s, bytes=%zu (before: blocks=%d, anims=%d).",
+        modelName.c_str(), blockName.c_str(), payload.size(), blocksBefore, animsBefore);
+
+    g_imGonnaUseStreamingMemory();
+    g_loadAnimFile(stream, true, nullptr);
+    g_haveUsedStreamingMemory();
+    g_rwStreamClose(stream, &memInfo);
+
+    int32_t blocksAfter = -1;
+    int32_t animsAfter = -1;
+    (void)SafeReadMemory(&blocksAfter, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocksAfter));
+    (void)SafeReadMemory(&animsAfter, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsAfter));
+
+    const int loadedIndex = g_getAnimBlockIndex(blockName.c_str());
+    void* loadedBlock = g_getAnimBlock(blockName.c_str());
+    if (loadedIndex < 0 || !loadedBlock) {
+        WritePluginLog(ANDROID_LOG_ERROR, "ERROR",
+            "Safe loader finished but block %s was not found (index=%d, block=%p, after: blocks=%d, anims=%d).",
+            blockName.c_str(), loadedIndex, loadedBlock, blocksAfter, animsAfter);
+        return;
+    }
+
+    g_addAnimBlockRef(loadedIndex);
+    g_loadedPrivateBlocks.push_back(blockName);
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Safe loader SUCCESS: model=%s, block=%s, index=%d, blockPtr=%p (after: blocks=%d/%d, anims=%d/%d). Playback not triggered yet.",
+        modelName.c_str(), blockName.c_str(), loadedIndex, loadedBlock,
+        blocksAfter, kMaxAnimBlocks, animsAfter, kMaxAnimHierarchies);
+
+    const char* probeNames[] = { "WALK_player", "RUN_player", "IDLE_stance", "abseil" };
+    for (const char* animName : probeNames) {
+        void* hier = g_getAnimationByBlock(animName, loadedBlock);
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Hierarchy probe [%s]: %s=%p.", blockName.c_str(), animName, hier);
+    }
+    const size_t sampleCount = animations.size() < 3 ? animations.size() : 3;
+    for (size_t i = 0; i < sampleCount; ++i) {
+        const char* animName = animations[i].name.c_str();
+        void* hier = g_getAnimationByBlock(animName, loadedBlock);
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP sample hierarchy [%s]: %s=%p.", blockName.c_str(), animName, hier);
+    }
+}
+
+static bool PrepareIsolatedIFPCopy(const std::string& modelName, const std::string& sourcePath, std::string* outBlockName, std::string* outPath) {
+    if (!aml) return false;
     const char* androidFiles = aml->GetAndroidDataPath();
     if (!androidFiles || !*androidFiles) {
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP preparation skipped: Android files path is unavailable.");
-        return;
+        return false;
     }
     const std::string directory = std::string(androidFiles) + "/DamzMods/SkinAnimation/Prepared";
     if (!aml->CreateDirRecursive(directory.c_str())) {
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP preparation skipped: cannot create %s.", directory.c_str());
-        return;
+        return false;
     }
     const std::string blockName = MakePrivateBlockName(modelName);
     const std::string outputPath = directory + "/" + blockName + ".ifp";
     std::string error;
     if (!RewriteANP23BlockName(sourcePath, outputPath, blockName, &error)) {
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP copy preparation failed for %s (%s): %s; source file was preserved.", modelName.c_str(), blockName.c_str(), error.c_str());
-        return;
+        return false;
     }
     IFPMetadata prepared;
     if (!InspectIFPHeader(outputPath, prepared, &error) || prepared.blockName != blockName) {
         WritePluginLog(ANDROID_LOG_ERROR, "ERROR", "Private IFP copy verification failed for %s: %s.", modelName.c_str(), error.c_str());
-        return;
+        return false;
     }
-    WritePluginLog(ANDROID_LOG_INFO, "INFO", "Private IFP copy prepared and verified: model=%s, privateBlock=%s, path=%s. This is disk preparation only; game animation pools and player associations remain untouched.", modelName.c_str(), blockName.c_str(), outputPath.c_str());
+    WritePluginLog(ANDROID_LOG_INFO, "INFO", "Private IFP copy prepared and verified: model=%s, privateBlock=%s, path=%s.", modelName.c_str(), blockName.c_str(), outputPath.c_str());
+    if (outBlockName) *outBlockName = blockName;
+    if (outPath) *outPath = outputPath;
+    return true;
 }
 static void InspectMatchedIFP(const std::string& modelName, const std::string& path) {
     IFPMetadata metadata;
@@ -185,7 +364,12 @@ static void InspectMatchedIFP(const std::string& modelName, const std::string& p
         const size_t sampleCount = animations.size() < 8 ? animations.size() : 8;
         for (size_t i = 0; i < sampleCount; ++i) WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP inventory [%lu]: animation=%s, nodes=%u, keys=%u.", static_cast<unsigned long>(i), animations[i].name.c_str(), animations[i].nodeCount, animations[i].keyframeCount);
         LogAnimationPoolCapacity(static_cast<uint32_t>(animations.size()), modelName);
-        PrepareIsolatedIFPCopy(modelName, path);
+        std::string privateBlockName;
+        std::string preparedPath;
+        if (PrepareIsolatedIFPCopy(modelName, path, &privateBlockName, &preparedPath)) {
+            TryLoadPrivateIFP(modelName, privateBlockName, preparedPath,
+                              static_cast<uint32_t>(animations.size()), animations);
+        }
     } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight: detailed animation inventory is currently enabled only for ANP3; native loading remains blocked.");
     }
@@ -534,6 +718,15 @@ ON_MOD_LOAD() {
             ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_numAnimationsAddress)) : 0;
         g_numAnimBlocksSymbolSize = g_numAnimBlocksAddress
             ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_numAnimBlocksAddress)) : 0;
+        g_rwStreamOpen = reinterpret_cast<RwStreamOpenFn>(aml->GetSym(gameLib, "_Z12RwStreamOpen12RwStreamType18RwStreamAccessTypePKv"));
+        g_rwStreamClose = reinterpret_cast<RwStreamCloseFn>(aml->GetSym(gameLib, "_Z13RwStreamCloseP8RwStreamPv"));
+        g_loadAnimFile = reinterpret_cast<LoadAnimFileStreamFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12LoadAnimFileEP8RwStreambPA32_Kc"));
+        g_getAnimBlock = reinterpret_cast<GetAnimationBlockFn>(aml->GetSym(gameLib, "_ZN12CAnimManager17GetAnimationBlockEPKc"));
+        g_getAnimBlockIndex = reinterpret_cast<GetAnimationBlockIndexFn>(aml->GetSym(gameLib, "_ZN12CAnimManager22GetAnimationBlockIndexEPKc"));
+        g_getAnimationByBlock = reinterpret_cast<GetAnimationByBlockFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock"));
+        g_addAnimBlockRef = reinterpret_cast<AddAnimBlockRefFn>(aml->GetSym(gameLib, "_ZN12CAnimManager15AddAnimBlockRefEi"));
+        g_imGonnaUseStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming25ImGonnaUseStreamingMemoryEv"));
+        g_haveUsedStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming24IHaveUsedStreamingMemoryEv"));
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
         ProbeGameSymbol(gameLib, "_ZN5CGame7ProcessEv", "CGame::Process()");
         ProbeGameSymbol(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE", "CModelInfo::ms_modelInfoPtrs (model-info pointer table)");
