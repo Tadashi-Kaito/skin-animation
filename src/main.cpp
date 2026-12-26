@@ -20,7 +20,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.3, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.4, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -63,6 +63,8 @@ using GetAnimationBlockFn = void* (*)(const char*);
 using GetAnimationBlockIndexFn = int (*)(const char*);
 using GetAnimationByBlockFn = void* (*)(const char*, const void*);
 using AddAnimBlockRefFn = void (*)(int);
+using RemoveAnimBlockRefFn = void (*)(int);
+using RemoveAnimBlockFn = void (*)(int);
 using BlendAnimationHierFn = void* (*)(void*, void*, int, float);
 using AddAnimationHierFn = void* (*)(void*, void*, int);
 using StreamingVoidFn = void (*)();
@@ -74,6 +76,8 @@ static GetAnimationBlockFn g_getAnimBlock = nullptr;
 static GetAnimationBlockIndexFn g_getAnimBlockIndex = nullptr;
 static GetAnimationByBlockFn g_getAnimationByBlock = nullptr;
 static AddAnimBlockRefFn g_addAnimBlockRef = nullptr;
+static RemoveAnimBlockRefFn g_removeAnimBlockRef = nullptr;
+static RemoveAnimBlockFn g_removeAnimBlock = nullptr;
 static BlendAnimationHierFn g_blendAnimationHier = nullptr;
 static AddAnimationHierFn g_addAnimationHier = nullptr;
 static StreamingVoidFn g_imGonnaUseStreamingMemory = nullptr;
@@ -87,7 +91,17 @@ using GetAnimAssociationByIdFn = void* (*)(int, int);
 static void* g_vanillaPedBlock = nullptr;
 static void* g_activeCustomBlock = nullptr;
 static int g_activeCustomBlockIndex = -1;
+static std::string g_activeCustomBlockName;
 static std::string g_activeCustomModel;
+
+struct PendingBlockUnload {
+    std::string blockName;
+    std::string modelName;
+    int blockIndex;
+    unsigned int remainingFrames;
+};
+static std::vector<PendingBlockUnload> g_pendingUnloads;
+static constexpr unsigned int kUnloadDelayFrames = 180u; // ~3s@60fps / ~6s@30fps before freeing old block
 static void* g_lastVerifiedPlayerClump = nullptr;
 static void* g_originalBlendAnimationHier = nullptr;
 static void* g_originalBlendAnimationGroup = nullptr;
@@ -537,6 +551,104 @@ static bool IsPrivateBlockLoaded(const std::string& blockName) {
     return false;
 }
 
+static void CancelPendingUnload(const std::string& blockName) {
+    for (auto it = g_pendingUnloads.begin(); it != g_pendingUnloads.end(); ) {
+        if (it->blockName == blockName) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Auto-unload cancelled for %s (%s): player switched back before delay expired.",
+                it->modelName.c_str(), it->blockName.c_str());
+            it = g_pendingUnloads.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+static void ScheduleBlockUnload(const std::string& blockName, const std::string& modelName, int blockIndex) {
+    if (blockName.empty() || blockName == "ped" || blockName == "PED") return;
+    if (!g_removeAnimBlockRef || !g_removeAnimBlock) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN",
+            "Auto-unload skipped for %s (%s): RemoveAnimBlock/RemoveAnimBlockRef symbol unavailable.",
+            modelName.c_str(), blockName.c_str());
+        return;
+    }
+    for (auto& entry : g_pendingUnloads) {
+        if (entry.blockName == blockName) {
+            entry.remainingFrames = kUnloadDelayFrames;
+            entry.blockIndex = blockIndex;
+            return;
+        }
+    }
+    g_pendingUnloads.push_back(PendingBlockUnload{blockName, modelName, blockIndex, kUnloadDelayFrames});
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Auto-unload scheduled for %s (block=%s, index=%d) in %u frames.",
+        modelName.c_str(), blockName.c_str(), blockIndex, kUnloadDelayFrames);
+}
+
+static void EraseLoadedBlockRecord(const std::string& blockName) {
+    for (auto it = g_loadedPrivateBlocks.begin(); it != g_loadedPrivateBlocks.end(); ) {
+        if (*it == blockName) it = g_loadedPrivateBlocks.erase(it);
+        else ++it;
+    }
+    g_blockHierarchyMaps.erase(blockName);
+    g_blockLocomotionMaps.erase(blockName);
+}
+
+static void ExecuteBlockUnloadNow(const PendingBlockUnload& entry) {
+    if (entry.blockName.empty() || entry.blockName == "ped" || entry.blockName == "PED") return;
+    if (entry.blockName == g_activeCustomBlockName) return;
+    if (!g_removeAnimBlockRef || !g_removeAnimBlock || !g_getAnimBlockIndex) return;
+
+    const int liveIndex = g_getAnimBlockIndex(entry.blockName.c_str());
+    if (liveIndex < 0) {
+        EraseLoadedBlockRecord(entry.blockName);
+        return;
+    }
+
+    int32_t blocksBefore = -1, animsBefore = -1;
+    if (g_numAnimBlocksAddress && g_numAnimBlocksSymbolSize == sizeof(int32_t))
+        (void)SafeReadMemory(&blocksBefore, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocksBefore));
+    if (g_numAnimationsAddress && g_numAnimationsSymbolSize == sizeof(int32_t))
+        (void)SafeReadMemory(&animsBefore, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsBefore));
+
+    g_removeAnimBlockRef(liveIndex);
+    g_removeAnimBlock(liveIndex);
+    EraseLoadedBlockRecord(entry.blockName);
+
+    int32_t blocksAfter = -1, animsAfter = -1;
+    if (g_numAnimBlocksAddress && g_numAnimBlocksSymbolSize == sizeof(int32_t))
+        (void)SafeReadMemory(&blocksAfter, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocksAfter));
+    if (g_numAnimationsAddress && g_numAnimationsSymbolSize == sizeof(int32_t))
+        (void)SafeReadMemory(&animsAfter, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsAfter));
+
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Auto-unload SUCCESS: model=%s, block=%s, index=%d (blocks=%d->%d/%d, anims=%d->%d/%d).",
+        entry.modelName.c_str(), entry.blockName.c_str(), liveIndex,
+        blocksBefore, blocksAfter, kMaxAnimBlocks,
+        animsBefore, animsAfter, kMaxAnimHierarchies);
+}
+
+static void ProcessPendingUnloads(bool forceAll) {
+    if (g_pendingUnloads.empty()) return;
+    std::vector<PendingBlockUnload> ready;
+    for (auto it = g_pendingUnloads.begin(); it != g_pendingUnloads.end(); ) {
+        if (it->blockName == g_activeCustomBlockName) {
+            it = g_pendingUnloads.erase(it);
+            continue;
+        }
+        if (forceAll || it->remainingFrames == 0) {
+            ready.push_back(*it);
+            it = g_pendingUnloads.erase(it);
+        } else {
+            --it->remainingFrames;
+            ++it;
+        }
+    }
+    for (const auto& entry : ready) {
+        ExecuteBlockUnloadNow(entry);
+    }
+}
+
 static bool ReadFileBytesBounded(const std::string& path, std::vector<uint8_t>& out, size_t maxBytes, std::string* error) {
     out.clear();
     FILE* file = fopen(path.c_str(), "rb");
@@ -581,11 +693,16 @@ static void TryLoadPrivateIFP(
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader aborted: invalid/colliding block name '%s'.", blockName.c_str());
         return;
     }
+    if (g_activeCustomBlock && !g_activeCustomBlockName.empty() && g_activeCustomBlockName != blockName) {
+        ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
+    }
     if (IsPrivateBlockLoaded(blockName)) {
+        CancelPendingUnload(blockName);
         const int existingIdx = g_getAnimBlockIndex ? g_getAnimBlockIndex(blockName.c_str()) : -1;
         void* existingBlk = g_getAnimBlock ? g_getAnimBlock(blockName.c_str()) : nullptr;
         g_activeCustomBlock = existingBlk;
         g_activeCustomBlockIndex = existingIdx;
+        g_activeCustomBlockName = blockName;
         g_activeCustomModel = modelName;
         const size_t mappedCount = BuildAndActivateHierarchyMap(blockName, existingBlk, animations);
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
@@ -624,8 +741,19 @@ static void TryLoadPrivateIFP(
 
     std::string budgetReason;
     if (!CanFitPrivateIFP(blocksBefore, animsBefore, requiredHierarchies, &budgetReason)) {
-        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader blocked for %s: %s.", modelName.c_str(), budgetReason.c_str());
-        return;
+        if (!g_pendingUnloads.empty()) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Pool tight before loading %s; flushing %zu pending auto-unload(s) first.",
+                modelName.c_str(), g_pendingUnloads.size());
+            ProcessPendingUnloads(true);
+            (void)SafeReadMemory(&blocksBefore, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocksBefore));
+            (void)SafeReadMemory(&animsBefore, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsBefore));
+            budgetReason.clear();
+        }
+        if (!CanFitPrivateIFP(blocksBefore, animsBefore, requiredHierarchies, &budgetReason)) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader blocked for %s: %s.", modelName.c_str(), budgetReason.c_str());
+            return;
+        }
     }
 
     const int existingIndex = g_getAnimBlockIndex(blockName.c_str());
@@ -677,6 +805,7 @@ static void TryLoadPrivateIFP(
     g_loadedPrivateBlocks.push_back(blockName);
     g_activeCustomBlock = loadedBlock;
     g_activeCustomBlockIndex = loadedIndex;
+    g_activeCustomBlockName = blockName;
     g_activeCustomModel = modelName;
     const size_t mappedCount = BuildAndActivateHierarchyMap(blockName, loadedBlock, animations);
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
@@ -955,8 +1084,10 @@ static void ObservePlayerModel(void* player) {
             WritePluginLog(ANDROID_LOG_INFO, "INFO",
                 "Clearing active custom block (%s, mappedAnims=%zu) on switch to %s; falling back to vanilla animations.",
                 g_activeCustomModel.c_str(), g_activeHierarchyMap.size(), modelName);
+            ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
             g_activeCustomBlock = nullptr;
             g_activeCustomBlockIndex = -1;
+            g_activeCustomBlockName.clear();
             g_activeCustomModel.clear();
             g_activeHierarchyMap.clear();
             g_activeLocomotionMap.clear();
@@ -973,6 +1104,7 @@ static void HookedGameProcess() {
         reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
     }
 
+    ProcessPendingUnloads(false);
     if (!g_findPlayerPed) return;
 
     // This call is made from the game's own process loop, not OnModLoad.
@@ -1156,6 +1288,8 @@ ON_MOD_LOAD() {
         g_getAnimBlockIndex = reinterpret_cast<GetAnimationBlockIndexFn>(aml->GetSym(gameLib, "_ZN12CAnimManager22GetAnimationBlockIndexEPKc"));
         g_getAnimationByBlock = reinterpret_cast<GetAnimationByBlockFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock"));
         g_addAnimBlockRef = reinterpret_cast<AddAnimBlockRefFn>(aml->GetSym(gameLib, "_ZN12CAnimManager15AddAnimBlockRefEi"));
+        g_removeAnimBlockRef = reinterpret_cast<RemoveAnimBlockRefFn>(aml->GetSym(gameLib, "_ZN12CAnimManager18RemoveAnimBlockRefEi"));
+        g_removeAnimBlock = reinterpret_cast<RemoveAnimBlockFn>(aml->GetSym(gameLib, "_ZN12CAnimManager15RemoveAnimBlockEi"));
         g_blendAnimationHier = reinterpret_cast<BlendAnimationHierFn>(aml->GetSym(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif"));
         g_addAnimationHier = reinterpret_cast<AddAnimationHierFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12AddAnimationEP7RpClumpP19CAnimBlendHierarchyi"));
         g_getAnimAssociationById = reinterpret_cast<GetAnimAssociationByIdFn>(aml->GetSym(gameLib, "_ZN12CAnimManager18GetAnimAssociationE12AssocGroupId11AnimationId"));
@@ -1261,5 +1395,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.3 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.4 (deferred auto-unload on skin switch; walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
