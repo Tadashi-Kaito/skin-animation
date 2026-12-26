@@ -20,7 +20,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.5.0, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.6.0, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -96,8 +96,8 @@ static GetAnimAssociationByIdFn g_getAnimAssociationById = nullptr;
 // Runtime-verified byte offset of m_pHierarchy inside the static/template
 // association returned by CAnimManager::GetAnimAssociation(AssocGroupId, AnimationId).
 // Verified twice on GTA SA Android 2.10 ARM64 (Build #129): offset=24.
-static size_t g_assocHierOffset = 24u;
-static bool g_assocHierOffsetKnown = true;
+static size_t __attribute__((unused)) g_assocHierOffset = 24u;
+static bool __attribute__((unused)) g_assocHierOffsetKnown = true;
 static int g_groupSwapDepth = 0;
 
 // Cached writable address range for template association slots so the hot hook
@@ -214,7 +214,7 @@ static bool __attribute__((unused)) IsWritableRange(const void* pointer, size_t 
     return writable;
 }
 
-static bool IsSlotWritableCached(const void* pointer, size_t size) {
+static bool __attribute__((unused)) IsSlotWritableCached(const void* pointer, size_t size) {
     if (!pointer || size == 0) return false;
     const uintptr_t addr = reinterpret_cast<uintptr_t>(pointer) & static_cast<uintptr_t>(0x00FFFFFFFFFFFFFFULL);
     if (!addr || addr > UINTPTR_MAX - size) return false;
@@ -344,61 +344,40 @@ static void* HookedBlendAnimationHier(void* clump, void* hierarchy, int flags, f
     return reinterpret_cast<BlendAnimationHierFn>(g_originalBlendAnimationHier)(clump, hierarchy, flags, delta);
 }
 
-// Temporarily swaps the hierarchy pointer on the shared template association
-// for the duration of a single main-thread call for the verified player clump,
-// restoring the original vanilla pointer immediately before returning so NPCs
-// and unmapped animations remain 100% untouched.
-struct ScopedGroupHierarchySwap {
-    void** slot = nullptr;
-    void* originalHier = nullptr;
-    bool active = false;
+// Zero-mutation safe locomotion override (v0.6.0):
+// NEVER mutate CAnimBlendStaticAssociation in memory (Build #129/#130 proved that
+// swapping only m_pHierarchy at +24 leaves m_pSequenceArray at +16 pointing to the
+// vanilla array, causing an immediate freeze on walk/run/crouch).
+// Instead, redirect core looping locomotion (0=walk, 1=run, 2=sprint, 3=idle)
+// directly to the original CAnimManager::BlendAnimation(RpClump*, Hierarchy*, flags, delta)
+// which allocates a clean, self-consistent CAnimBlendAssociation from the custom hierarchy.
+static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int assocGroup, int animId, float delta) {
+    if (g_groupSwapDepth > 0) return nullptr;
+    if (!clump || clump != g_lastVerifiedPlayerClump) return nullptr;
+    if (!g_activeCustomBlock || !g_originalBlendAnimationHier) return nullptr;
 
-    ScopedGroupHierarchySwap(const char* hookName, void* clump, int assocGroup, int animId) {
-        if (g_groupSwapDepth > 0) return;
-        if (!clump || clump != g_lastVerifiedPlayerClump) return;
-        if (!g_activeCustomBlock || !g_getAnimAssociationById || !g_assocHierOffsetKnown) return;
+    // Only redirect core looping locomotion. Walk_start (5), crouch/weapon (group=0),
+    // and combat/punch (group=33/34) intentionally stay on vanilla animations.
+    if (animId < 0 || animId > 3) return nullptr;
+    if (assocGroup == 0 || assocGroup == 33 || assocGroup == 34) return nullptr;
 
-        // Safe selective override: only swap core locomotion animIds (walk=0, run=1,
-        // sprint=2, idle=3, walk_start=5). Combat (group=33/34) and crouch/weapon
-        // transitions (group=0 animId=41, 55) caused punch bugs and crouch freezes
-        // in Build #129, so they intentionally fall back to vanilla animations.
-        if (animId < 0 || animId > 5) return;
-        if (assocGroup == 0 || assocGroup == 33 || assocGroup == 34) return;
+    auto lit = g_activeLocomotionMap.find(animId);
+    if (lit == g_activeLocomotionMap.end() || !lit->second) return nullptr;
 
-        auto lit = g_activeLocomotionMap.find(animId);
-        if (lit == g_activeLocomotionMap.end() || !lit->second) return;
+    ++g_groupSwapDepth;
+    void* assoc = reinterpret_cast<BlendAnimationHierFn>(g_originalBlendAnimationHier)(
+        clump, lit->second, 0x2, delta > 0.0f ? delta : 4.0f);
+    --g_groupSwapDepth;
 
-        void* baseAssoc = g_getAnimAssociationById(assocGroup, animId);
-        if (!baseAssoc) return;
-
-        void* candidateSlot = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(baseAssoc) + g_assocHierOffset);
-        if (!IsSlotWritableCached(candidateSlot, sizeof(void*))) return;
-
-        void* vanillaHier = *reinterpret_cast<void**>(candidateSlot);
-        if (!vanillaHier || vanillaHier == lit->second) return;
-
-        slot = reinterpret_cast<void**>(candidateSlot);
-        originalHier = vanillaHier;
-        *slot = lit->second;
-        active = true;
-        ++g_groupSwapDepth;
-
-        if (g_loggedGroupSwapCount < 24) {
-            ++g_loggedGroupSwapCount;
-            WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                "Loco swap [%s]: %s(group=%d, animId=%d) hier %p -> %p [%u/24].",
-                g_activeCustomModel.c_str(), hookName, assocGroup, animId,
-                vanillaHier, lit->second, g_loggedGroupSwapCount);
-        }
+    if (g_loggedGroupSwapCount < 24) {
+        ++g_loggedGroupSwapCount;
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Loco redirect [%s]: %s(group=%d, animId=%d, delta=%.2f) -> customHier=%p assoc=%p [%u/24].",
+            g_activeCustomModel.c_str(), hookName, assocGroup, animId, delta,
+            lit->second, assoc, g_loggedGroupSwapCount);
     }
-
-    ~ScopedGroupHierarchySwap() {
-        if (active && slot) {
-            *slot = originalHier;
-            --g_groupSwapDepth;
-        }
-    }
-};
+    return assoc;
+}
 
 static void* HookedBlendAnimationGroup(void* clump, int assocGroup, int animId, float delta) {
     if (clump && clump == g_lastVerifiedPlayerClump && g_activeCustomBlock && g_loggedGroupBlendCount < 8) {
@@ -407,7 +386,9 @@ static void* HookedBlendAnimationGroup(void* clump, int assocGroup, int animId, 
             "Group observe [%s]: BlendAnimation(group=%d, animId=%d, delta=%.2f) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, delta, g_loggedGroupBlendCount);
     }
-    ScopedGroupHierarchySwap swap("BlendAnimation", clump, assocGroup, animId);
+    if (void* assoc = TrySafeLocomotionRedirect("BlendAnimation", clump, assocGroup, animId, delta)) {
+        return assoc;
+    }
     return reinterpret_cast<BlendAnimationGroupFn>(g_originalBlendAnimationGroup)(clump, assocGroup, animId, delta);
 }
 
@@ -418,7 +399,9 @@ static void* HookedAddAnimationGroup(void* clump, int assocGroup, int animId) {
             "Group observe [%s]: AddAnimation(group=%d, animId=%d) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, g_loggedGroupAddCount);
     }
-    ScopedGroupHierarchySwap swap("AddAnimation", clump, assocGroup, animId);
+    if (void* assoc = TrySafeLocomotionRedirect("AddAnimation", clump, assocGroup, animId, 4.0f)) {
+        return assoc;
+    }
     return reinterpret_cast<AddAnimationGroupFn>(g_originalAddAnimationGroup)(clump, assocGroup, animId);
 }
 
@@ -429,7 +412,9 @@ static void* HookedAddAnimationAndSyncGroup(void* clump, void* assocToSync, int 
             "Group observe [%s]: AddAnimationAndSync(group=%d, animId=%d) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, g_loggedGroupSyncCount);
     }
-    ScopedGroupHierarchySwap swap("AddAnimationAndSync", clump, assocGroup, animId);
+    if (void* assoc = TrySafeLocomotionRedirect("AddAnimationAndSync", clump, assocGroup, animId, 4.0f)) {
+        return assoc;
+    }
     return reinterpret_cast<AddAnimationAndSyncGroupFn>(g_originalAddAnimationAndSyncGroup)(clump, assocToSync, assocGroup, animId);
 }
 
@@ -1162,5 +1147,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and safe cached-range locomotion override (walk/run/sprint/idle/walk_start; combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation BlendAnimation(hier) locomotion redirect (walk/run/sprint/idle; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
