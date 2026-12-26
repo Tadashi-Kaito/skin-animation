@@ -20,7 +20,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.1, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.2, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -387,10 +387,10 @@ static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int as
     if (!clump || clump != g_lastVerifiedPlayerClump) return nullptr;
     if (!g_activeCustomBlock || !g_originalBlendAnimationHier) return nullptr;
 
-    // Only redirect core looping locomotion. Walk_start (5), crouch/weapon (group=0),
-    // and combat/punch (group=33/34) intentionally stay on vanilla animations.
+    // Only redirect core looping locomotion in ped walk-style groups (54..68).
+    // Weapon/combat/crouch/special groups intentionally stay on vanilla animations.
     if (animId < 0 || animId > 3) return nullptr;
-    if (assocGroup == 0 || assocGroup == 33 || assocGroup == 34) return nullptr;
+    if (assocGroup < 54 || assocGroup > 68) return nullptr;
 
     auto lit = g_activeLocomotionMap.find(animId);
     if (lit == g_activeLocomotionMap.end() || !lit->second) return nullptr;
@@ -467,9 +467,8 @@ static void* HookedAddAnimationGroup(void* clump, int assocGroup, int animId) {
             "Group observe [%s]: AddAnimation(group=%d, animId=%d) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, g_loggedGroupAddCount);
     }
-    if (void* assoc = TrySafeLocomotionRedirect("AddAnimation", clump, assocGroup, animId, 4.0f)) {
-        return assoc;
-    }
+    // Keep AddAnimation vanilla: redirecting it to BlendAnimation() clobbers
+    // sibling move/weapon associations (camera glitch on run & combat shotgun FC).
     return reinterpret_cast<AddAnimationGroupFn>(g_originalAddAnimationGroup)(clump, assocGroup, animId);
 }
 
@@ -480,9 +479,7 @@ static void* HookedAddAnimationAndSyncGroup(void* clump, void* assocToSync, int 
             "Group observe [%s]: AddAnimationAndSync(group=%d, animId=%d) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, g_loggedGroupSyncCount);
     }
-    if (void* assoc = TrySafeLocomotionRedirect("AddAnimationAndSync", clump, assocGroup, animId, 4.0f)) {
-        return assoc;
-    }
+    // Keep AddAnimationAndSync vanilla so synced move/weapon blends never collide.
     return reinterpret_cast<AddAnimationAndSyncGroupFn>(g_originalAddAnimationAndSyncGroup)(clump, assocToSync, assocGroup, animId);
 }
 
@@ -1215,5 +1212,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving BlendAnimation(hier) locomotion redirect v0.7.1 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving BlendAnimation(hier) locomotion redirect v0.7.2 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
