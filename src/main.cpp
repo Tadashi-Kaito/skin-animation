@@ -28,6 +28,8 @@ static FindPlayerPedFn g_findPlayerPed = nullptr;
 static void* g_lastObservedPlayer = nullptr;
 static bool g_loggedNullPlayer = false;
 
+static void WritePluginLog(int priority, const char* level, const char* format, ...);
+
 static void HookedGameProcess() {
     if (g_originalGameProcess) {
         reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
@@ -40,15 +42,14 @@ static void HookedGameProcess() {
     void* player = g_findPlayerPed(-1);
     if (!player) {
         if (!g_loggedNullPlayer) {
-            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Game-loop probe: FindPlayerPed(-1) currently returns null; waiting for player initialization.");
+            WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: FindPlayerPed(-1) currently returns null; waiting for player initialization.");
             g_loggedNullPlayer = true;
         }
         return;
     }
 
     if (player != g_lastObservedPlayer) {
-        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Game-loop probe: local player pointer is available at %p; pointer contents are NOT read yet.",
-                             player);
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: local player pointer is available at %p; pointer contents are NOT read yet.", player);
         g_lastObservedPlayer = player;
     }
 }
