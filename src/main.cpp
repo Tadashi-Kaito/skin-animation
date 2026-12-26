@@ -796,6 +796,19 @@ static void TryLoadPrivateIFP(
         return;
     }
 
+    // The original IFP under Animations/ is the persistent source of truth.
+    // Once the isolated, verified copy is in memory, the temporary Prepared/
+    // file can be removed; the payload remains alive for the RenderWare stream.
+    if (unlink(preparedPath.c_str()) == 0) {
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Auto-cleanup: removed temporary prepared IFP %s after reading %zu bytes; original animation file was preserved.",
+            preparedPath.c_str(), payload.size());
+    } else if (errno != ENOENT) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN",
+            "Auto-cleanup could not remove temporary prepared IFP %s (errno=%d); original animation file was preserved.",
+            preparedPath.c_str(), errno);
+    }
+
     RwMemory memInfo {};
     memInfo.start = payload.data();
     memInfo.length = static_cast<uint32_t>(payload.size());
@@ -933,7 +946,7 @@ static void InspectMatchedIFP(const std::string& modelName, const std::string& p
     } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight: detailed animation inventory is currently enabled only for ANP3; native loading remains blocked.");
     }
-    WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight complete for %s; no game animation pools, streaming tables, or player associations were modified.", modelName.c_str());
+    WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight complete for %s; if native loading was attempted, see the Safe loader result above for pool and association effects.", modelName.c_str());
 }
 static void ProbePlayerClump(void* candidateRwObject) {
     if (!candidateRwObject || !IsReadableRange(candidateRwObject, sizeof(uint32_t))) {
