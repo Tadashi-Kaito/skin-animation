@@ -12,7 +12,7 @@ The public `Almamu/gtasa-android-matching` reference source declares:
 - `CModelInfo::GetModelInfo(index)` returns the model-info object.
 - `CBaseModelInfo::GetModelName()` returns the model name buffer.
 
-Conceptual chain: player ped -> model index -> model info -> model name. The plugin currently only probes whether the candidate dynamic symbol `_Z13FindPlayerPedi` can be resolved through AML 1.4 `GetSym`. It deliberately does not call or hook it. Export availability, ABI safety, callback timing, and object validity must be verified before enabling live detection.
+Conceptual chain: player ped -> model index -> model info -> model name. The current plugin resolves `_Z13FindPlayerPedi`, the `CModelInfo::ms_modelInfoPtrs` table, and `CGame::Process` through AML 1.4. It hooks `CGame::Process`, calls `FindPlayerPed(-1)` after the original process function, then reads candidate model-index/name fields only after checking the relevant ranges against `/proc/self/maps`. The user-provided logs confirm this path detects skin names and resolves matching IFP files on-device. The offsets remain source-derived and guarded; they should be revalidated if the game binary/version changes.
 
 Reference source: https://github.com/Almamu/gtasa-android-matching
 
@@ -40,7 +40,7 @@ Therefore, merely calling `RegisterAnimBlock` after finding `BFYST.ifp` would no
 
 ## Current implementation status
 
-The plugin currently provides filename discovery, header inspection, an AML bootstrap, and a non-invasive symbol-availability probe. It does not yet detect the active skin, load/register IFP animation data, replace animation associations, or render a GUI. Host tests and CI compilation do not substitute for in-game validation.
+The plugin currently provides live player-model observation, matching loose-file discovery, header inspection, ANP3 structural inventory, and diagnostic symbol probes. It does not yet load/register IFP animation data, replace animation associations, or render a GUI. Host tests and CI compilation do not substitute for in-game animation validation.
 
 ## Per-skin IFP association design findings
 
@@ -52,7 +52,7 @@ The plugin currently provides filename discovery, header inspection, an AML boot
 
 ### Current safe boundary
 
-The repository now inspects ANP3 node types and preserves the animation-header hierarchy compression flag independently of per-node frame encodings. It still does not create or load a private renamed IFP block, instantiate a player-clump association group, attach associations, or manage streaming references. Those steps remain disabled until the exact installed Android 2.10 arm64 binary and callable ABI are verified.
+The repository inspects ANP3 node types and preserves the animation-header hierarchy compression flag independently of per-node frame encodings. Live skin detection and file matching are enabled. Private IFP loading, hierarchy attachment, and streaming-reference management remain disabled until the memory-stream, pool-capacity, and cleanup path is proven.
 
 
 ## Inline model accessors: confirmed source-level detail
@@ -74,7 +74,7 @@ The matching Android 2.10 source defines `CModelInfo::ms_modelInfoPtrs` as a pri
 
 The relevant model-name field is declared as `char m_modelName[21]` in `CBaseModelInfo`, while the entity model index is an `int16` member. These declarations are useful reverse-engineering evidence, but they are not enough to safely dereference arbitrary runtime addresses: exact object layout, base offsets, static-array address/visibility, pointer validity, initialization timing, and binary identity must all be validated against the user's installed Android 2.10 library. The plugin therefore remains in diagnostic/bootstrap mode until those checks are complete.
 
-No guessed field offset, vtable slot, or private static address is used by the runtime. This is intentional crash prevention, not a completed live skin detector.
+The runtime currently uses the source-derived candidate offsets (player model index at +50, model-name buffer at model-info +12) with mapped-range checks before each read. This is an implementation-specific 2.10 assumption, not a general ABI guarantee; a changed binary requires revalidation.
 
 ## Device log confirmation (v0.1.5)
 
@@ -89,4 +89,4 @@ The reference header also confirms the source-level data model: `ms_modelInfoPtr
 
 ### Next validation gate
 
-Before enabling any read, the implementation must establish a post-initialization callback and validate the table's mapped address range, a bounded model index, and the candidate entry's mapped address range. Only then may it inspect the 21-byte model-name field using a layout derived from the exact arm64 DWARF. The player pointer returned by `FindPlayerPed(int)` must be checked independently. A symbol being found is not a pointer-validity check. Until those conditions are met, v0.1.5 remains diagnostic-only and no game memory is dereferenced.
+The current hook provides the post-original `CGame::Process` callback, validates the player/model-info ranges, bounds-checks the model index, and checks the 21-byte name field before reading it. This is supported by the user's successful on-device model-detection logs. Continue to treat the offsets as version-specific. The next validation gate is no longer skin detection; it is safe native IFP loading, capacity accounting, hierarchy use, and cleanup.
