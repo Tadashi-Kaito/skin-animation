@@ -20,7 +20,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.0, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.1, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -412,10 +412,15 @@ static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int as
         if (IsSlotWritableCached(assoc, 72)) {
             void* hierAt40 = *reinterpret_cast<void* const*>(aAddr + 40);
             int16_t idAt68 = *reinterpret_cast<const int16_t*>(aAddr + 68);
+            // Verified ARM64 GTA SA 2.10 layout (Build #132 log): +26=group, +40=hier, +68=animId, +70=flags.
+            // Use bitwise OR on +70 so engine runtime bits (e.g. 0x1 ANIMATION_STARTED) are NEVER cleared.
             if (hierAt40 == lit->second && idAt68 == -1) {
                 *reinterpret_cast<int16_t*>(aAddr + 26) = static_cast<int16_t>(assocGroup);
                 *reinterpret_cast<int16_t*>(aAddr + 68) = static_cast<int16_t>(animId);
-                *reinterpret_cast<uint16_t*>(aAddr + 70) = tplFlags;
+                *reinterpret_cast<uint16_t*>(aAddr + 70) |= tplFlags;
+                assocTagged = true;
+            } else if (hierAt40 == lit->second && idAt68 == animId) {
+                *reinterpret_cast<uint16_t*>(aAddr + 70) |= tplFlags;
                 assocTagged = true;
             } else if (!g_loggedAssocLayoutProbe) {
                 g_loggedAssocLayoutProbe = true;
@@ -1210,5 +1215,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving BlendAnimation(hier) locomotion redirect v0.7.0 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving BlendAnimation(hier) locomotion redirect v0.7.1 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
