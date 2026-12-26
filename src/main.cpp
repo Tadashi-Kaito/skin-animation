@@ -16,11 +16,12 @@
 #include "AnimationPoolBudget.h"
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <initializer_list>
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.4, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.5, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -83,6 +84,7 @@ static AddAnimationHierFn g_addAnimationHier = nullptr;
 static StreamingVoidFn g_imGonnaUseStreamingMemory = nullptr;
 static StreamingVoidFn g_haveUsedStreamingMemory = nullptr;
 static std::vector<std::string> g_loadedPrivateBlocks;
+static std::unordered_set<std::string> g_unloadedPrivateBlocks;
 using BlendAnimationGroupFn = void* (*)(void*, int, int, float);
 using AddAnimationGroupFn = void* (*)(void*, int, int);
 using AddAnimationAndSyncGroupFn = void* (*)(void*, void*, int, int);
@@ -611,9 +613,27 @@ static void ExecuteBlockUnloadNow(const PendingBlockUnload& entry) {
     if (g_numAnimationsAddress && g_numAnimationsSymbolSize == sizeof(int32_t))
         (void)SafeReadMemory(&animsBefore, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsBefore));
 
+    auto logBlockBytes = [&](const char* phase) {
+        if (!g_getAnimBlock) return;
+        void* blkPtr = g_getAnimBlock(entry.blockName.c_str());
+        if (!blkPtr) return;
+        uint8_t raw[32] = {};
+        if (!SafeReadMemory(raw, blkPtr, sizeof(raw))) return;
+        char hex[32 * 3 + 1] = {};
+        for (size_t i = 0; i < sizeof(raw); ++i) {
+            snprintf(hex + i * 3, sizeof(hex) - i * 3, "%02X%s", raw[i], i + 1 == sizeof(raw) ? "" : " ");
+        }
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "AnimBlock probe [%s %s]: ptr=%p bytes=%s",
+            entry.blockName.c_str(), phase, blkPtr, hex);
+    };
+
+    logBlockBytes("before_unload");
     g_removeAnimBlockRef(liveIndex);
     g_removeAnimBlock(liveIndex);
+    logBlockBytes("after_unload");
     EraseLoadedBlockRecord(entry.blockName);
+    g_unloadedPrivateBlocks.insert(entry.blockName);
 
     int32_t blocksAfter = -1, animsAfter = -1;
     if (g_numAnimBlocksAddress && g_numAnimBlocksSymbolSize == sizeof(int32_t))
@@ -739,27 +759,34 @@ static void TryLoadPrivateIFP(
         return;
     }
 
-    std::string budgetReason;
-    if (!CanFitPrivateIFP(blocksBefore, animsBefore, requiredHierarchies, &budgetReason)) {
-        if (!g_pendingUnloads.empty()) {
-            WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                "Pool tight before loading %s; flushing %zu pending auto-unload(s) first.",
-                modelName.c_str(), g_pendingUnloads.size());
-            ProcessPendingUnloads(true);
-            (void)SafeReadMemory(&blocksBefore, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocksBefore));
-            (void)SafeReadMemory(&animsBefore, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsBefore));
-            budgetReason.clear();
-        }
-        if (!CanFitPrivateIFP(blocksBefore, animsBefore, requiredHierarchies, &budgetReason)) {
-            WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader blocked for %s: %s.", modelName.c_str(), budgetReason.c_str());
-            return;
-        }
-    }
-
     const int existingIndex = g_getAnimBlockIndex(blockName.c_str());
-    if (existingIndex >= 0) {
+    const bool reloadingUnloadedSlot = (existingIndex >= 0 && g_unloadedPrivateBlocks.count(blockName) > 0);
+    if (existingIndex >= 0 && !reloadingUnloadedSlot) {
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader aborted: block %s already exists at index %d.", blockName.c_str(), existingIndex);
         return;
+    }
+
+    if (reloadingUnloadedSlot) {
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Reloading previously unloaded private block %s into existing slot index=%d (before: blocks=%d, anims=%d).",
+            blockName.c_str(), existingIndex, blocksBefore, animsBefore);
+    } else {
+        std::string budgetReason;
+        if (!CanFitPrivateIFP(blocksBefore, animsBefore, requiredHierarchies, &budgetReason)) {
+            if (!g_pendingUnloads.empty()) {
+                WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                    "Pool tight before loading %s; flushing %zu pending auto-unload(s) first.",
+                    modelName.c_str(), g_pendingUnloads.size());
+                ProcessPendingUnloads(true);
+                (void)SafeReadMemory(&blocksBefore, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(blocksBefore));
+                (void)SafeReadMemory(&animsBefore, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(animsBefore));
+                budgetReason.clear();
+            }
+            if (!CanFitPrivateIFP(blocksBefore, animsBefore, requiredHierarchies, &budgetReason)) {
+                WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader blocked for %s: %s.", modelName.c_str(), budgetReason.c_str());
+                return;
+            }
+        }
     }
 
     std::vector<uint8_t> payload;
@@ -802,6 +829,7 @@ static void TryLoadPrivateIFP(
     }
 
     g_addAnimBlockRef(loadedIndex);
+    g_unloadedPrivateBlocks.erase(blockName);
     g_loadedPrivateBlocks.push_back(blockName);
     g_activeCustomBlock = loadedBlock;
     g_activeCustomBlockIndex = loadedIndex;
@@ -1395,5 +1423,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.4 (deferred auto-unload on skin switch; walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.5 (deferred auto-unload on skin switch; walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
