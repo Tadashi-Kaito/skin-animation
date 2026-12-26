@@ -126,3 +126,34 @@ Reference source for the block lookup and load behavior: `src/Code/Animation/Ani
 ## Additional native entry-point diagnostics
 
 The bootstrap now probes (but does not call or hook) the RenderWare stream open/close symbols, the Android 2.10 matching-source signatures for `CAnimManager::LoadAnimFile`, block/hierarchy lookup, hierarchy-based blending, and the animation/block pool globals. These log entries only establish whether a name is present in the dynamic symbol table. They do not prove the address, object layout, pool capacity, game-thread timing, or unload lifecycle is safe. No runtime loader is enabled by these probes.
+
+
+## Further 2.10 source verification: memory streams and association safety (2026-12-26)
+
+The exact 2.10 matching source provides a concrete example of loading an IFP from memory in `CCutsceneMgr::LoadCutsceneData_postload`:
+
+1. Allocate a byte buffer for the IFP payload and read the complete IFP bytes into it.
+2. Fill `RwMemory` with `start` and `length`.
+3. Open `RwStreamOpen(rwSTREAMMEMORY, rwSTREAMREAD, &memInfo)`.
+4. Pass the resulting stream to `CAnimManager::LoadAnimFile(memStream, true, ...)`.
+5. Close the memory stream and free the backing buffer only after parsing completes.
+
+This proves the engine has a native memory-stream route; it does not prove a third-party caller may skip the game's streaming-memory accounting. The cutscene caller surrounds this operation with `CStreaming::MakeSpaceFor`, `ImGonnaUseStreamingMemory`, and `IHaveUsedStreamingMemory`. Any plugin prototype must establish the correct memory budget/accounting behavior and verify stream creation before calling the parser. The parser itself does not return a success value and performs stream reads without checking every read length, so a complete preflight and a valid in-memory stream are mandatory.
+
+The ANP2/ANP3 loader reads the internal block name, searches `GetAnimationBlock(name)`, and if absent creates a new entry in the global animation-block pool. If the name already exists and its animation count is nonzero, it reuses the existing block's animation range rather than allocating a private range. Therefore the sample's `ped` block must be rewritten to a collision-free private name before parsing. The loader also appends animation hierarchies to the global animation pool; the plugin must check both free block capacity and remaining hierarchy capacity before calling it. The reference pools are finite (180 animation blocks and 2,500 animation hierarchies).
+
+### Association construction has a hard null-hierarchy hazard
+
+The overload `CAnimBlendAssocGroup::CreateAssociations(blockName, clump, requiredNames, count)` calls `GetAnimation(requiredName, block)` and immediately passes the result to `CAnimBlendStaticAssociation::Init`. When a non-null clump is supplied, `Init` dereferences the hierarchy to read its sequence count. A missing animation name can therefore crash; the function does not safely skip missing names. The overload that creates associations for every hierarchy in a successfully loaded block avoids name lookup, but still assumes every pool entry and the clump's animation-blend data are valid.
+
+The ordinary global association groups are allocated from the game's fixed association-definition table during animation-manager initialization. A private `CAnimBlendAssocGroup` object can be constructed as a C++ object in theory, but that alone does not register a group with the game's task system or assign a meaningful global group ID. Its required-name overload also does not provide a safe missing-name fallback. The plugin must not write into `ms_aAnimAssocGroups` or invent an association-group ID.
+
+### More promising activation path, still not enabled
+
+The source exposes a direct hierarchy-based `CAnimManager::BlendAnimation(clump, hierarchy, flags, delta)` overload. It creates an association directly from the supplied hierarchy, references its owning animation block, uncompresses the hierarchy, and inserts the association into the clump's animation list. This avoids pretending that a newly created private group has a valid global group ID. It may support a controlled single-animation proof-of-concept after the memory-stream loader is verified.
+
+It does not by itself make every player task use the custom IFP. Normal ped tasks request animations through existing association groups and IDs. Automatic per-skin replacement still needs a carefully scoped interception/mapping strategy that preserves vanilla fallback for names absent from the custom block, and must release block references only after no clump association can still reference the block.
+
+### Implementation gate
+
+The next prototype should be staged in this order: (a) preflight and private-copy creation; (b) bounded animation/block-pool capacity checks; (c) game-thread memory-stream load with verified stream and streaming-memory lifecycle; (d) lookup of one known hierarchy; (e) one controlled hierarchy-based blend on a known player clump; (f) cleanup/reference tests. Do not jump directly to replacing the player's full animation group.
