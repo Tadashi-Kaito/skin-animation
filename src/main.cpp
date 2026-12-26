@@ -9,11 +9,12 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <stdint.h>
 #include "SkinNameResolver.h"
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.6, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.7, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -27,8 +28,113 @@ static void* g_originalGameProcess = nullptr;
 static FindPlayerPedFn g_findPlayerPed = nullptr;
 static void* g_lastObservedPlayer = nullptr;
 static bool g_loggedNullPlayer = false;
+static uintptr_t g_modelInfoTable = 0;
+static size_t g_modelInfoTableSize = 0;
+static int16_t g_lastObservedModelIndex = -1;
+static std::string g_lastObservedModelName;
+static bool g_loggedModelReadFailure = false;
+static unsigned int g_modelProbeFrames = 0;
 
 static void WritePluginLog(int priority, const char* level, const char* format, ...);
+
+// Check /proc/self/maps before reading a game-owned address. Android heap pointers
+// may carry a top-byte tag; strip it only for the mapping-range comparison.
+static bool IsReadableRange(const void* pointer, size_t size) {
+    if (!pointer || size == 0) return false;
+    const uintptr_t taggedAddress = reinterpret_cast<uintptr_t>(pointer);
+    const uintptr_t address = taggedAddress & static_cast<uintptr_t>(0x00FFFFFFFFFFFFFFULL);
+    if (!address || address > UINTPTR_MAX - size) return false;
+    const uintptr_t rangeEnd = address + size;
+
+    FILE* maps = fopen("/proc/self/maps", "r");
+    if (!maps) return false;
+
+    bool readable = false;
+    char line[512];
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long long start = 0, end = 0;
+        char permissions[5] = {};
+        if (sscanf(line, "%llx-%llx %4s", &start, &end, permissions) == 3 &&
+            permissions[0] == 'r' &&
+            address >= static_cast<uintptr_t>(start) &&
+            rangeEnd <= static_cast<uintptr_t>(end)) {
+            readable = true;
+            break;
+        }
+    }
+    fclose(maps);
+    return readable;
+}
+
+static bool SafeReadMemory(void* destination, const void* source, size_t size) {
+    if (!destination || !IsReadableRange(source, size)) return false;
+    memcpy(destination, source, size);
+    return true;
+}
+
+static void ObservePlayerModel(void* player) {
+    if (!player || !g_modelInfoTable || g_modelInfoTableSize < 20000u * sizeof(uintptr_t))
+        return;
+
+    // Candidate offsets are derived from the matching GTA SA Android 2.10 ARM64
+    // source: CEntity::m_nModelIndex at byte offset 50; CBaseModelInfo::m_modelName
+    // at byte offset 12. Every memory read is range-checked against /proc/self/maps.
+    const uintptr_t playerAddress = reinterpret_cast<uintptr_t>(player);
+    const void* modelIndexAddress = reinterpret_cast<const void*>(playerAddress + 50u);
+    int16_t modelIndex = -1;
+    if (!SafeReadMemory(&modelIndex, modelIndexAddress, sizeof(modelIndex))) {
+        if (!g_loggedModelReadFailure) {
+            LOGW("Could not safely read candidate player model-index field at offset 50; model detection is paused.");
+            g_loggedModelReadFailure = true;
+        }
+        return;
+    }
+
+    if (modelIndex < 0 || modelIndex >= 20000) {
+        if (!g_loggedModelReadFailure) {
+            LOGW("Player model-index candidate is outside valid range: %d; model detection is paused.", modelIndex);
+            g_loggedModelReadFailure = true;
+        }
+        return;
+    }
+
+    if (modelIndex == g_lastObservedModelIndex) return;
+
+    void* modelInfo = nullptr;
+    const uintptr_t entryAddress = g_modelInfoTable + static_cast<uintptr_t>(modelIndex) * sizeof(uintptr_t);
+    if (!SafeReadMemory(&modelInfo, reinterpret_cast<const void*>(entryAddress), sizeof(modelInfo)) || !modelInfo) {
+        LOGW("Model-info table entry for index %d is null or unreadable; will retry.", modelIndex);
+        return;
+    }
+
+    char modelName[21] = {};
+    const uintptr_t nameAddress = reinterpret_cast<uintptr_t>(modelInfo) + 12u;
+    if (!SafeReadMemory(modelName, reinterpret_cast<const void*>(nameAddress), sizeof(modelName)) ||
+        !memchr(modelName, '\\0', sizeof(modelName))) {
+        LOGW("Model name field for index %d is unreadable or not NUL-terminated; will retry.", modelIndex);
+        return;
+    }
+
+    for (size_t i = 0; modelName[i]; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(modelName[i]);
+        if (ch < 0x20 || ch > 0x7e) {
+            LOGW("Model name for index %d contains non-printable data; ignoring this observation.", modelIndex);
+            return;
+        }
+    }
+
+    g_lastObservedModelIndex = modelIndex;
+    g_lastObservedModelName.assign(modelName);
+    g_loggedModelReadFailure = false;
+    LOGI("Player model detected: index=%d, model=%s.", modelIndex, modelName);
+
+    const std::string ifpPath = g_skinResolver.ResolveIFP(g_lastObservedModelName);
+    if (ifpPath.empty()) {
+        LOGI("No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
+    } else {
+        LOGI("Matching animation file found for %s: %s (discovery only; runtime loading is not enabled).", modelName, ifpPath.c_str());
+    }
+}
 
 static void HookedGameProcess() {
     if (g_originalGameProcess) {
@@ -49,8 +155,19 @@ static void HookedGameProcess() {
     }
 
     if (player != g_lastObservedPlayer) {
-        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: local player pointer is available at %p; pointer contents are NOT read yet.", player);
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: local player pointer is available at %p; guarded model-index observation is starting.", player);
         g_lastObservedPlayer = player;
+        g_lastObservedModelIndex = -1;
+        g_lastObservedModelName.clear();
+        g_loggedModelReadFailure = false;
+        g_modelProbeFrames = 0;
+    }
+
+    // Poll at a low frequency so skin changes can be detected without scanning
+    // /proc/self/maps on every rendered frame.
+    if (++g_modelProbeFrames >= 30) {
+        g_modelProbeFrames = 0;
+        ObservePlayerModel(player);
     }
 }
 
@@ -188,6 +305,9 @@ ON_MOD_LOAD() {
         LOGW("libGTASA.so handle is not available; live player detection and native IFP streaming remain disabled");
     } else {
         const uintptr_t findPlayerPedAddress = aml->GetSym(gameLib, "_Z13FindPlayerPedi");
+        g_modelInfoTable = aml->GetSym(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE");
+        g_modelInfoTableSize = g_modelInfoTable
+            ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_modelInfoTable)) : 0;
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
         ProbeGameSymbol(gameLib, "_ZN5CGame7ProcessEv", "CGame::Process()");
         ProbeGameSymbol(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE", "CModelInfo::ms_modelInfoPtrs (model-info pointer table)");
@@ -227,5 +347,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; game-loop probe may call FindPlayerPed(-1) only after CGame::Process returns. It logs pointer availability only; no game-object memory is dereferenced and model-info access/live skin detection remain disabled pending verified Android 2.10 ABI.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Matching IFP discovery is enabled; native IFP loading and animation playback remain disabled.");
 }
