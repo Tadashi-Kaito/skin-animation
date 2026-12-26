@@ -72,7 +72,7 @@ static void DrawFloatingToggle(SkinAnimMenuState& state) {
 static void DrawMainTab(SkinAnimMenuState& state) {
     ImGui::BeginChild("##MainCard", ImVec2(0.0f, 0.0f), true);
 
-    ImGui::Checkbox("Aktifkan Custom Anim (Master)", &state.masterEnabled);
+    if (ImGui::Checkbox("Aktifkan Custom Anim (Master)", &state.masterEnabled) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -96,10 +96,10 @@ static void DrawMainTab(SkinAnimMenuState& state) {
     if (!state.masterEnabled) {
         ImGui::BeginDisabled();
     }
-    ImGui::Checkbox("Walk  (Jalan)", &state.redirectWalk);
-    ImGui::Checkbox("Run   (Lari)", &state.redirectRun);
-    ImGui::Checkbox("Sprint (Lari Cepat)", &state.redirectSprint);
-    ImGui::Checkbox("Idle  (Diam)", &state.redirectIdle);
+    if (ImGui::Checkbox("Walk  (Jalan)", &state.redirectWalk) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
+    if (ImGui::Checkbox("Run   (Lari)", &state.redirectRun) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
+    if (ImGui::Checkbox("Sprint (Lari Cepat)", &state.redirectSprint) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
+    if (ImGui::Checkbox("Idle  (Diam)", &state.redirectIdle) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
     if (!state.masterEnabled) {
         ImGui::EndDisabled();
     }
