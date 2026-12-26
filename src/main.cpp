@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <atomic>
 #include "SkinNameResolver.h"
 #include "IFPInspector.h"
 #include "IFPBlockRewriter.h"
@@ -33,6 +34,25 @@ static bool g_fileLogInitialized = false;
 // In-game overlay state. Rendering is driven from the EGL swap hook so ImGui
 // runs while the game's GL context is current.
 static damz::ui::SkinAnimMenuState g_uiState;
+static std::atomic<bool> g_uiMasterEnabled{true};
+static std::atomic<bool> g_uiWalkEnabled{true};
+static std::atomic<bool> g_uiRunEnabled{true};
+static std::atomic<bool> g_uiSprintEnabled{true};
+static std::atomic<bool> g_uiIdleEnabled{true};
+
+static void ApplyOverlaySettings() {
+    g_uiMasterEnabled.store(g_uiState.masterEnabled, std::memory_order_relaxed);
+    g_uiWalkEnabled.store(g_uiState.redirectWalk, std::memory_order_relaxed);
+    g_uiRunEnabled.store(g_uiState.redirectRun, std::memory_order_relaxed);
+    g_uiSprintEnabled.store(g_uiState.redirectSprint, std::memory_order_relaxed);
+    g_uiIdleEnabled.store(g_uiState.redirectIdle, std::memory_order_relaxed);
+}
+
+static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
+    damz::ui::SkinAnimMenuCallbacks callbacks;
+    callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); };
+    return callbacks;
+}();
 static void* g_originalEglSwapBuffers = nullptr;
 static bool g_eglHookInstalled = false;
 
@@ -458,10 +478,16 @@ static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int as
     if (g_groupSwapDepth > 0) return nullptr;
     if (!clump || clump != g_lastVerifiedPlayerClump) return nullptr;
     if (!g_activeCustomBlock || !g_originalBlendAnimationHier) return nullptr;
+    if (!g_uiMasterEnabled.load(std::memory_order_relaxed)) return nullptr;
 
     // Only redirect core looping locomotion in ped walk-style groups (54..68).
     // Weapon/combat/crouch/special groups intentionally stay on vanilla animations.
     if (animId < 0 || animId > 3) return nullptr;
+    const bool enabled = (animId == 0 && g_uiWalkEnabled.load(std::memory_order_relaxed)) ||
+        (animId == 1 && g_uiRunEnabled.load(std::memory_order_relaxed)) ||
+        (animId == 2 && g_uiSprintEnabled.load(std::memory_order_relaxed)) ||
+        (animId == 3 && g_uiIdleEnabled.load(std::memory_order_relaxed));
+    if (!enabled) return nullptr;
     if (assocGroup < 54 || assocGroup > 68) return nullptr;
 
     auto lit = g_activeLocomotionMap.find(animId);
@@ -502,6 +528,11 @@ static void* TrySafeLocomotionAddRedirect(void* clump, int assocGroup, int animI
     // Call CAnimManager::AddAnimation(clump, customHier, flags) — NOT BlendAnimation() —
     // so sibling move/weapon associations are never blended out or clobbered.
     if (animId < 0 || animId > 3) return nullptr;
+    const bool enabled = (animId == 0 && g_uiWalkEnabled.load(std::memory_order_relaxed)) ||
+        (animId == 1 && g_uiRunEnabled.load(std::memory_order_relaxed)) ||
+        (animId == 2 && g_uiSprintEnabled.load(std::memory_order_relaxed)) ||
+        (animId == 3 && g_uiIdleEnabled.load(std::memory_order_relaxed));
+    if (!enabled || !g_uiMasterEnabled.load(std::memory_order_relaxed)) return nullptr;
     if (assocGroup < 54 || assocGroup > 68) return nullptr;
 
     auto lit = g_activeLocomotionMap.find(animId);
@@ -1345,7 +1376,8 @@ ON_MOD_PRELOAD() {
 }
 
 static void InstallSkinAnimationOverlay() {
-    damz::ui::InitializeOverlay(&g_uiState, nullptr);
+    ApplyOverlaySettings();
+    damz::ui::InitializeOverlay(&g_uiState, &g_uiCallbacks);
     void* eglLib = dlopen("libEGL.so", RTLD_NOW);
     void* swapAddress = eglLib ? dlsym(eglLib, "eglSwapBuffers") : dlsym(RTLD_DEFAULT, "eglSwapBuffers");
     if (!swapAddress) {
