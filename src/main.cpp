@@ -78,29 +78,29 @@ static void InspectMatchedIFP(const std::string& modelName, const std::string& p
     IFPMetadata metadata;
     std::string error;
     if (!InspectIFPHeader(path, metadata, &error)) {
-        LOGW("Matched %s.ifp failed safe header inspection: %s; native loading remains blocked.", modelName.c_str(), error.c_str());
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Matched %s.ifp failed safe header inspection: %s; native loading remains blocked.", modelName.c_str(), error.c_str());
         return;
     }
-    LOGI("IFP preflight: model=%s, format=%s, internalBlock=%s, declaredAnimations=%u, path=%s.", modelName.c_str(), metadata.format.c_str(), metadata.blockName.c_str(), metadata.animationCount, path.c_str());
+    WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight: model=%s, format=%s, internalBlock=%s, declaredAnimations=%u, path=%s.", modelName.c_str(), metadata.format.c_str(), metadata.blockName.c_str(), metadata.animationCount, path.c_str());
     if (metadata.blockName == "ped" || metadata.blockName == "PED") {
-        LOGW("IFP preflight blocked: internal block %s is shared with the game pedestrian animations; loading unchanged could collide with vanilla ped data.", metadata.blockName.c_str());
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "IFP preflight blocked: internal block %s is shared with the game pedestrian animations; loading unchanged could collide with vanilla ped data.", metadata.blockName.c_str());
     }
     if (metadata.format == "ANP3") {
         std::vector<IFPAnimationInfo> animations;
         uint32_t trailingBytes = 0;
         if (!InspectANP3Animations(path, animations, &trailingBytes, &error)) {
-            LOGW("ANP3 structural preflight failed for %s.ifp: %s; native loading remains blocked.", modelName.c_str(), error.c_str());
+            WritePluginLog(ANDROID_LOG_WARN, "WARN", "ANP3 structural preflight failed for %s.ifp: %s; native loading remains blocked.", modelName.c_str(), error.c_str());
             return;
         }
         size_t totalNodes = 0, totalKeys = 0;
         for (const auto& animation : animations) { totalNodes += animation.nodes.size(); totalKeys += animation.keyframeCount; }
-        LOGI("ANP3 preflight passed: %lu animation records, %lu nodes, %lu keyframes, %u trailing bytes.", static_cast<unsigned long>(animations.size()), static_cast<unsigned long>(totalNodes), static_cast<unsigned long>(totalKeys), trailingBytes);
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "ANP3 preflight passed: %lu animation records, %lu nodes, %lu keyframes, %u trailing bytes.", static_cast<unsigned long>(animations.size()), static_cast<unsigned long>(totalNodes), static_cast<unsigned long>(totalKeys), trailingBytes);
         const size_t sampleCount = animations.size() < 8 ? animations.size() : 8;
-        for (size_t i = 0; i < sampleCount; ++i) LOGI("IFP inventory [%lu]: animation=%s, nodes=%u, keys=%u.", static_cast<unsigned long>(i), animations[i].name.c_str(), animations[i].nodeCount, animations[i].keyframeCount);
+        for (size_t i = 0; i < sampleCount; ++i) WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP inventory [%lu]: animation=%s, nodes=%u, keys=%u.", static_cast<unsigned long>(i), animations[i].name.c_str(), animations[i].nodeCount, animations[i].keyframeCount);
     } else {
-        LOGI("IFP preflight: detailed animation inventory is currently enabled only for ANP3; native loading remains blocked.");
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight: detailed animation inventory is currently enabled only for ANP3; native loading remains blocked.");
     }
-    LOGI("IFP preflight complete for %s; no game animation pools, streaming tables, or player associations were modified.", modelName.c_str());
+    WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight complete for %s; no game animation pools, streaming tables, or player associations were modified.", modelName.c_str());
 }
 static void ObservePlayerModel(void* player) {
     if (!player || !g_modelInfoTable || g_modelInfoTableSize < 20000u * sizeof(uintptr_t))
