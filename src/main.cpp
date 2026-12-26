@@ -18,7 +18,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.7, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.8, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -238,9 +238,22 @@ static void ProbePlayerClump(void* candidateRwObject) {
         return;
     }
 
+    void* frameArrayPtr = nullptr;
+    bool frameArrayRead = false;
+    bool frameArrayMapped = false;
+    if (dataAddress <= UINTPTR_MAX - 24u - sizeof(void*)) {
+        frameArrayRead = SafeReadMemory(
+            &frameArrayPtr,
+            reinterpret_cast<const void*>(dataAddress + 24u),
+            sizeof(frameArrayPtr));
+        frameArrayMapped = frameArrayRead && frameArrayPtr &&
+            IsReadableRange(frameArrayPtr, sizeof(uintptr_t));
+    }
+
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
-        "Player clump ABI probe: type=rpCLUMP, ClumpOffset=%d, pluginData=%p, numBones=%d, plausible=%d. Read-only; no RenderWare or animation APIs called.",
-        clumpOffset, blendData, numBones, (numBones > 0 && numBones <= 256) ? 1 : 0);
+        "Player clump ABI probe: type=rpCLUMP, ClumpOffset=%d, pluginData=%p, numBones=%d, framesPtr=%p, framesMapped=%d, plausible=%d. Read-only; no RenderWare or animation APIs called.",
+        clumpOffset, blendData, numBones, frameArrayPtr, frameArrayMapped ? 1 : 0,
+        (numBones > 0 && numBones <= 256) ? 1 : 0);
 }
 
 static void ObservePlayerModel(void* player) {
@@ -543,7 +556,17 @@ ON_MOD_LOAD() {
         ProbeGameSymbol(gameLib, "_ZN10CStreaming15LoadCdDirectoryEPKci", "CStreaming::LoadCdDirectory(char const*, int)");
         ProbeGameSymbol(gameLib, "_Z12RwStreamOpen12RwStreamType18RwStreamAccessTypePKv", "RwStreamOpen");
         ProbeGameSymbol(gameLib, "_Z13RwStreamCloseP8RwStreamPv", "RwStreamClose");
-        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12LoadAnimFileEP8RwStreambPKA32_c", "CAnimManager::LoadAnimFile(RwStream*, bool, char const (*)[32])");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12LoadAnimFileEP8RwStreambPKA32_c", "CAnimManager::LoadAnimFile(RwStream*, bool, char const (*)[32]) [PKA32_c]");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12LoadAnimFileEP8RwStreambPA32_Kc", "CAnimManager::LoadAnimFile(RwStream*, bool, char const (*)[32]) [PA32_Kc]");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12LoadAnimFileEP8RwStreambPA32_c", "CAnimManager::LoadAnimFile(RwStream*, bool, char (*)[32])");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12LoadAnimFileEP8RwStreambPKc", "CAnimManager::LoadAnimFile(RwStream*, bool, char const*)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12LoadAnimFileEPKc", "CAnimManager::LoadAnimFile(char const*)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager13LoadAnimFilesEv", "CAnimManager::LoadAnimFiles()");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming17RequestAnimationsEii", "CStreaming::RequestAnimations(int, int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming16RemoveAnimationsEi", "CStreaming::RemoveAnimations(int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming13MakeSpaceForEi", "CStreaming::MakeSpaceFor(int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming25ImGonnaUseStreamingMemoryEv", "CStreaming::ImGonnaUseStreamingMemory()");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming24IHaveUsedStreamingMemoryEv", "CStreaming::IHaveUsedStreamingMemory()");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager17GetAnimationBlockEPKc", "CAnimManager::GetAnimationBlock(char const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock", "CAnimManager::GetAnimation(char const*, CAnimBlock const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif", "CAnimManager::BlendAnimation(RpClump*, CAnimBlendHierarchy*, int, float)");
