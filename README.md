@@ -11,10 +11,12 @@ AML plugin foundation for GTA San Andreas Android 2.10 (arm64-v8a).
 - IFP header inspector for ANP2, ANP3, and legacy ANPK/INFO containers.
 - Bounded ANP3 structural inventory parser: animation names, node names/counts, per-node frame encodings, header hierarchy-compression flag, keyframe byte sizes, and file-bound checks. It does not decode keyframes or load game objects.
 - Host tests for filename resolution, IFP headers, and ANP3 record traversal.
-- Non-invasive AML GetLib/GetSym availability probe for the candidate GTA player lookup symbol; the resolved address is not called or hooked.
+- Live player-model observation through a post-original `CGame::Process` hook and `FindPlayerPed(-1)`, with guarded model-index/model-name reads from the resolved model-info table.
+- Matching loose IFP discovery and read-only ANP3 structural preflight, including animation/node/keyframe inventory.
+- Diagnostic symbol probes for the RenderWare memory-stream and animation-manager entry points; these probes do not enable native loading.
 - GitHub Actions build artifact: libDamzSkinAnimation64.so.
 
-## Plugin log file\n\nOn plugin load, the plugin attempts to create and append diagnostics to:\n`<AML config path>/DamzMods/SkinAnimation/DamzSkinAnimation.log`\n\nThe exact parent path is obtained from AML at runtime. The same messages are also sent to Android Logcat under tag `DamzSkinAnimation`. If the file cannot be created or opened, a warning is sent to Android Logcat.\n\n## Animation file locations
+## Plugin log file\n\nOn plugin load, the plugin attempts to create and append diagnostics to:\n`<Android data/files path>/DamzMods/SkinAnimation/DamzSkinAnimation.log` (preferred), with AML config/private paths as fallbacks\n\nThe exact parent path is obtained from AML at runtime. The same messages are also sent to Android Logcat under tag `DamzSkinAnimation`. If the file cannot be created or opened, a warning is sent to Android Logcat.\n\n## Animation file locations
 
 Dedicated folder:
 `<AML config path>/DamzMods/SkinAnimation/Animations/WFYRI.ifp`
