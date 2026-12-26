@@ -60,6 +60,7 @@ struct SkinAnimMenuCallbacks {
     std::function<void()> onClearCache;
     std::function<void()> onClearLog;
     std::function<void()> onSaveConfig;
+    std::function<void()> onSettingsChanged;
 };
 
 // Applies a minimalist dark Material Flat theme tuned for Android touchscreens.
