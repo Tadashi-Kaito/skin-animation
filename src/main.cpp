@@ -359,6 +359,9 @@ ON_MOD_LOAD() {
 
     g_skinResolver.ClearRoots();
     g_skinResolver.SetRecursive(true);
+    // User animation packs are stored under Android/data/<package>/files/... .
+    // Search this visible files directory first so loose skin-named IFPs are found.
+    AddPathIfValid(aml->GetAndroidDataPath(), "DamzMods/SkinAnimation/Animations", "Android data/files");
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
     AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
