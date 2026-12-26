@@ -20,7 +20,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.2, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.3, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -64,6 +64,7 @@ using GetAnimationBlockIndexFn = int (*)(const char*);
 using GetAnimationByBlockFn = void* (*)(const char*, const void*);
 using AddAnimBlockRefFn = void (*)(int);
 using BlendAnimationHierFn = void* (*)(void*, void*, int, float);
+using AddAnimationHierFn = void* (*)(void*, void*, int);
 using StreamingVoidFn = void (*)();
 
 static RwStreamOpenFn g_rwStreamOpen = nullptr;
@@ -74,6 +75,7 @@ static GetAnimationBlockIndexFn g_getAnimBlockIndex = nullptr;
 static GetAnimationByBlockFn g_getAnimationByBlock = nullptr;
 static AddAnimBlockRefFn g_addAnimBlockRef = nullptr;
 static BlendAnimationHierFn g_blendAnimationHier = nullptr;
+static AddAnimationHierFn g_addAnimationHier = nullptr;
 static StreamingVoidFn g_imGonnaUseStreamingMemory = nullptr;
 static StreamingVoidFn g_haveUsedStreamingMemory = nullptr;
 static std::vector<std::string> g_loadedPrivateBlocks;
@@ -382,6 +384,38 @@ static bool ReadStaticAssocFlags(int assocGroup, int animId, uint16_t* outFlags,
     return false;
 }
 
+static bool TagCustomAssociation(void* assoc, void* customHier, int assocGroup, int animId,
+                                 uint16_t tplFlags, bool tplVerified) {
+    if (!assoc || !tplVerified) return false;
+    const auto aAddr = reinterpret_cast<uintptr_t>(assoc);
+    if (!IsSlotWritableCached(assoc, 72)) return false;
+
+    void* hierAt40 = *reinterpret_cast<void* const*>(aAddr + 40);
+    int16_t idAt68 = *reinterpret_cast<const int16_t*>(aAddr + 68);
+    // Verified ARM64 GTA SA 2.10 layout (Build #132 log): +26=group, +40=hier, +68=animId, +70=flags.
+    // Use bitwise OR on +70 so engine runtime bits (e.g. 0x1 ANIMATION_STARTED) are NEVER cleared.
+    if (hierAt40 == customHier && idAt68 == -1) {
+        *reinterpret_cast<int16_t*>(aAddr + 26) = static_cast<int16_t>(assocGroup);
+        *reinterpret_cast<int16_t*>(aAddr + 68) = static_cast<int16_t>(animId);
+        *reinterpret_cast<uint16_t*>(aAddr + 70) |= tplFlags;
+        return true;
+    }
+    if (hierAt40 == customHier && idAt68 == animId) {
+        *reinterpret_cast<uint16_t*>(aAddr + 70) |= tplFlags;
+        return true;
+    }
+    if (!g_loggedAssocLayoutProbe) {
+        g_loggedAssocLayoutProbe = true;
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Assoc layout probe [%s]: assoc=%p customHier=%p h@40=%p g@26=%d id@68=%d f@70=0x%x (tag skipped safely).",
+            g_activeCustomModel.c_str(), assoc, customHier, hierAt40,
+            static_cast<int>(*reinterpret_cast<const int16_t*>(aAddr + 26)),
+            static_cast<int>(idAt68),
+            static_cast<unsigned int>(*reinterpret_cast<const uint16_t*>(aAddr + 70)));
+    }
+    return false;
+}
+
 static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int assocGroup, int animId, float delta) {
     if (g_groupSwapDepth > 0) return nullptr;
     if (!clump || clump != g_lastVerifiedPlayerClump) return nullptr;
@@ -406,33 +440,7 @@ static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int as
         clump, lit->second, blendFlags, delta > 0.0f ? delta : 4.0f);
     --g_groupSwapDepth;
 
-    bool assocTagged = false;
-    if (assoc && tplVerified) {
-        const auto aAddr = reinterpret_cast<uintptr_t>(assoc);
-        if (IsSlotWritableCached(assoc, 72)) {
-            void* hierAt40 = *reinterpret_cast<void* const*>(aAddr + 40);
-            int16_t idAt68 = *reinterpret_cast<const int16_t*>(aAddr + 68);
-            // Verified ARM64 GTA SA 2.10 layout (Build #132 log): +26=group, +40=hier, +68=animId, +70=flags.
-            // Use bitwise OR on +70 so engine runtime bits (e.g. 0x1 ANIMATION_STARTED) are NEVER cleared.
-            if (hierAt40 == lit->second && idAt68 == -1) {
-                *reinterpret_cast<int16_t*>(aAddr + 26) = static_cast<int16_t>(assocGroup);
-                *reinterpret_cast<int16_t*>(aAddr + 68) = static_cast<int16_t>(animId);
-                *reinterpret_cast<uint16_t*>(aAddr + 70) |= tplFlags;
-                assocTagged = true;
-            } else if (hierAt40 == lit->second && idAt68 == animId) {
-                *reinterpret_cast<uint16_t*>(aAddr + 70) |= tplFlags;
-                assocTagged = true;
-            } else if (!g_loggedAssocLayoutProbe) {
-                g_loggedAssocLayoutProbe = true;
-                WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                    "Assoc layout probe [%s]: assoc=%p customHier=%p h@40=%p g@26=%d id@68=%d f@70=0x%x (tag skipped safely).",
-                    g_activeCustomModel.c_str(), assoc, lit->second, hierAt40,
-                    static_cast<int>(*reinterpret_cast<const int16_t*>(aAddr + 26)),
-                    static_cast<int>(idAt68),
-                    static_cast<unsigned int>(*reinterpret_cast<const uint16_t*>(aAddr + 70)));
-            }
-        }
-    }
+    const bool assocTagged = TagCustomAssociation(assoc, lit->second, assocGroup, animId, tplFlags, tplVerified);
 
     if (animId >= 0 && animId < 6 && g_loggedGroupSwapPerId[animId] < 4) {
         ++g_loggedGroupSwapPerId[animId];
@@ -440,6 +448,44 @@ static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int as
             "Loco redirect [%s]: %s(group=%d, animId=%d, delta=%.2f) tplOk=%d flags=0x%x raw=[%u,%u,%u,0x%x] tagged=%d -> hier=%p assoc=%p [%u/4].",
             g_activeCustomModel.c_str(), hookName, assocGroup, animId, delta,
             tplVerified ? 1 : 0, static_cast<unsigned int>(blendFlags),
+            static_cast<unsigned int>(w8), static_cast<unsigned int>(w10),
+            static_cast<unsigned int>(w12), static_cast<unsigned int>(w14),
+            assocTagged ? 1 : 0, lit->second, assoc, g_loggedGroupSwapPerId[animId]);
+    }
+    return assoc;
+}
+
+static void* TrySafeLocomotionAddRedirect(void* clump, int assocGroup, int animId) {
+    if (g_groupSwapDepth > 0) return nullptr;
+    if (!clump || clump != g_lastVerifiedPlayerClump) return nullptr;
+    if (!g_activeCustomBlock || !g_addAnimationHier) return nullptr;
+
+    // Only redirect core looping locomotion in ped walk-style groups (54..68).
+    // Call CAnimManager::AddAnimation(clump, customHier, flags) — NOT BlendAnimation() —
+    // so sibling move/weapon associations are never blended out or clobbered.
+    if (animId < 0 || animId > 3) return nullptr;
+    if (assocGroup < 54 || assocGroup > 68) return nullptr;
+
+    auto lit = g_activeLocomotionMap.find(animId);
+    if (lit == g_activeLocomotionMap.end() || !lit->second) return nullptr;
+
+    uint16_t tplFlags = 0x2;
+    uint16_t w8 = 0, w10 = 0, w12 = 0, w14 = 0;
+    const bool tplVerified = ReadStaticAssocFlags(assocGroup, animId, &tplFlags, &w8, &w10, &w12, &w14);
+    const int addFlags = tplVerified ? static_cast<int>(tplFlags) : 0x2;
+
+    ++g_groupSwapDepth;
+    void* assoc = g_addAnimationHier(clump, lit->second, addFlags);
+    --g_groupSwapDepth;
+
+    const bool assocTagged = TagCustomAssociation(assoc, lit->second, assocGroup, animId, tplFlags, tplVerified);
+
+    if (animId >= 0 && animId < 6 && g_loggedGroupSwapPerId[animId] < 4) {
+        ++g_loggedGroupSwapPerId[animId];
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Loco add-redirect [%s]: AddAnimation(group=%d, animId=%d) tplOk=%d flags=0x%x raw=[%u,%u,%u,0x%x] tagged=%d -> hier=%p assoc=%p [%u/4].",
+            g_activeCustomModel.c_str(), assocGroup, animId,
+            tplVerified ? 1 : 0, static_cast<unsigned int>(addFlags),
             static_cast<unsigned int>(w8), static_cast<unsigned int>(w10),
             static_cast<unsigned int>(w12), static_cast<unsigned int>(w14),
             assocTagged ? 1 : 0, lit->second, assoc, g_loggedGroupSwapPerId[animId]);
@@ -467,8 +513,9 @@ static void* HookedAddAnimationGroup(void* clump, int assocGroup, int animId) {
             "Group observe [%s]: AddAnimation(group=%d, animId=%d) [%u/8].",
             g_activeCustomModel.c_str(), assocGroup, animId, g_loggedGroupAddCount);
     }
-    // Keep AddAnimation vanilla: redirecting it to BlendAnimation() clobbers
-    // sibling move/weapon associations (camera glitch on run & combat shotgun FC).
+    if (void* assoc = TrySafeLocomotionAddRedirect(clump, assocGroup, animId)) {
+        return assoc;
+    }
     return reinterpret_cast<AddAnimationGroupFn>(g_originalAddAnimationGroup)(clump, assocGroup, animId);
 }
 
@@ -1110,6 +1157,7 @@ ON_MOD_LOAD() {
         g_getAnimationByBlock = reinterpret_cast<GetAnimationByBlockFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock"));
         g_addAnimBlockRef = reinterpret_cast<AddAnimBlockRefFn>(aml->GetSym(gameLib, "_ZN12CAnimManager15AddAnimBlockRefEi"));
         g_blendAnimationHier = reinterpret_cast<BlendAnimationHierFn>(aml->GetSym(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif"));
+        g_addAnimationHier = reinterpret_cast<AddAnimationHierFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12AddAnimationEP7RpClumpP19CAnimBlendHierarchyi"));
         g_getAnimAssociationById = reinterpret_cast<GetAnimAssociationByIdFn>(aml->GetSym(gameLib, "_ZN12CAnimManager18GetAnimAssociationE12AssocGroupId11AnimationId"));
         g_imGonnaUseStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming25ImGonnaUseStreamingMemoryEv"));
         g_haveUsedStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming24IHaveUsedStreamingMemoryEv"));
@@ -1150,6 +1198,7 @@ ON_MOD_LOAD() {
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock", "CAnimManager::GetAnimation(char const*, CAnimBlock const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif", "CAnimManager::BlendAnimation(RpClump*, CAnimBlendHierarchy*, int, float)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClump12AssocGroupId11AnimationIdf", "CAnimManager::BlendAnimation(RpClump*, AssocGroupId, AnimationId, float)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12AddAnimationEP7RpClumpP19CAnimBlendHierarchyi", "CAnimManager::AddAnimation(RpClump*, CAnimBlendHierarchy*, int)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager12AddAnimationEP7RpClump12AssocGroupId11AnimationId", "CAnimManager::AddAnimation(RpClump*, AssocGroupId, AnimationId)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager19AddAnimationAndSyncEP7RpClumpP21CAnimBlendAssociation12AssocGroupId11AnimationId", "CAnimManager::AddAnimationAndSync(RpClump*, CAnimBlendAssociation*, AssocGroupId, AnimationId)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager18GetAnimAssociationE12AssocGroupId11AnimationId", "CAnimManager::GetAnimAssociation(AssocGroupId, AnimationId)");
@@ -1212,5 +1261,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving BlendAnimation(hier) locomotion redirect v0.7.2 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.3 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
