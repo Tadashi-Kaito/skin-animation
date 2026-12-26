@@ -13,6 +13,9 @@
 #include "SkinNameResolver.h"
 #include "IFPInspector.h"
 #include "IFPBlockRewriter.h"
+#include "ImGuiOverlay.h"
+#include <EGL/egl.h>
+#include <dlfcn.h>
 #include "AnimationPoolBudget.h"
 #include <vector>
 #include <unordered_map>
@@ -26,6 +29,25 @@ MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.5, DamzMods)
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
 static bool g_fileLogInitialized = false;
+
+// In-game overlay state. Rendering is driven from the EGL swap hook so ImGui
+// runs while the game's GL context is current.
+static damz::ui::SkinAnimMenuState g_uiState;
+static void* g_originalEglSwapBuffers = nullptr;
+static bool g_eglHookInstalled = false;
+
+static EGLBoolean HookedEglSwapBuffers(EGLDisplay display, EGLSurface surface) {
+    if (g_originalEglSwapBuffers) {
+        EGLint width = 0, height = 0;
+        if (eglQuerySurface(display, surface, EGL_WIDTH, &width) == EGL_TRUE &&
+            eglQuerySurface(display, surface, EGL_HEIGHT, &height) == EGL_TRUE &&
+            width > 0 && height > 0 && width <= 8192 && height <= 8192) {
+            damz::ui::RenderOverlayFrame(width, height);
+        }
+        return reinterpret_cast<EGLBoolean (*)(EGLDisplay, EGLSurface)>(g_originalEglSwapBuffers)(display, surface);
+    }
+    return EGL_FALSE;
+}
 
 // The matching Android 2.10 source calls CGame::Process() from Idle().
 // Observe the local player only after the original game process function returns.
@@ -1296,6 +1318,23 @@ ON_MOD_PRELOAD() {
     LOGI("OnModPreLoad entered.");
 }
 
+static void InstallSkinAnimationOverlay() {
+    damz::ui::InitializeOverlay(&g_uiState, nullptr);
+    void* eglLib = dlopen("libEGL.so", RTLD_NOW);
+    void* swapAddress = eglLib ? dlsym(eglLib, "eglSwapBuffers") : dlsym(RTLD_DEFAULT, "eglSwapBuffers");
+    if (!swapAddress) {
+        LOGW("ImGui overlay render hook skipped: eglSwapBuffers was not found.");
+        return;
+    }
+    if (aml && aml->Hook(swapAddress, reinterpret_cast<void*>(&HookedEglSwapBuffers),
+                         &g_originalEglSwapBuffers)) {
+        g_eglHookInstalled = true;
+        LOGI("ImGui overlay render hook installed on eglSwapBuffers.");
+    } else {
+        LOGW("ImGui overlay render hook failed; menu will not be drawn.");
+    }
+}
+
 ON_MOD_LOAD() {
     if (!aml) {
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "OnModLoad called but AML interface is null.");
@@ -1304,6 +1343,7 @@ ON_MOD_LOAD() {
 
     InitializeFileLog();
     LOGI("OnModLoad entered.");
+    InstallSkinAnimationOverlay();
 
     const uintptr_t gameLib = aml->GetLib("libGTASA.so");
     if (!gameLib) {
