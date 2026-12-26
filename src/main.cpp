@@ -84,7 +84,7 @@ static void ObservePlayerModel(void* player) {
     int16_t modelIndex = -1;
     if (!SafeReadMemory(&modelIndex, modelIndexAddress, sizeof(modelIndex))) {
         if (!g_loggedModelReadFailure) {
-            LOGW("Could not safely read candidate player model-index field at offset 50; model detection is paused.");
+            WritePluginLog(ANDROID_LOG_WARN, "WARN", "Could not safely read candidate player model-index field at offset 50; model detection is paused.");
             g_loggedModelReadFailure = true;
         }
         return;
@@ -92,7 +92,7 @@ static void ObservePlayerModel(void* player) {
 
     if (modelIndex < 0 || modelIndex >= 20000) {
         if (!g_loggedModelReadFailure) {
-            LOGW("Player model-index candidate is outside valid range: %d; model detection is paused.", modelIndex);
+            WritePluginLog(ANDROID_LOG_WARN, "WARN", "Player model-index candidate is outside valid range: %d; model detection is paused.", modelIndex);
             g_loggedModelReadFailure = true;
         }
         return;
@@ -103,7 +103,7 @@ static void ObservePlayerModel(void* player) {
     void* modelInfo = nullptr;
     const uintptr_t entryAddress = g_modelInfoTable + static_cast<uintptr_t>(modelIndex) * sizeof(uintptr_t);
     if (!SafeReadMemory(&modelInfo, reinterpret_cast<const void*>(entryAddress), sizeof(modelInfo)) || !modelInfo) {
-        LOGW("Model-info table entry for index %d is null or unreadable; will retry.", modelIndex);
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Model-info table entry for index %d is null or unreadable; will retry.", modelIndex);
         return;
     }
 
@@ -111,14 +111,14 @@ static void ObservePlayerModel(void* player) {
     const uintptr_t nameAddress = reinterpret_cast<uintptr_t>(modelInfo) + 12u;
     if (!SafeReadMemory(modelName, reinterpret_cast<const void*>(nameAddress), sizeof(modelName)) ||
         !memchr(modelName, '\\0', sizeof(modelName))) {
-        LOGW("Model name field for index %d is unreadable or not NUL-terminated; will retry.", modelIndex);
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Model name field for index %d is unreadable or not NUL-terminated; will retry.", modelIndex);
         return;
     }
 
     for (size_t i = 0; modelName[i]; ++i) {
         const unsigned char ch = static_cast<unsigned char>(modelName[i]);
         if (ch < 0x20 || ch > 0x7e) {
-            LOGW("Model name for index %d contains non-printable data; ignoring this observation.", modelIndex);
+            WritePluginLog(ANDROID_LOG_WARN, "WARN", "Model name for index %d contains non-printable data; ignoring this observation.", modelIndex);
             return;
         }
     }
@@ -126,13 +126,13 @@ static void ObservePlayerModel(void* player) {
     g_lastObservedModelIndex = modelIndex;
     g_lastObservedModelName.assign(modelName);
     g_loggedModelReadFailure = false;
-    LOGI("Player model detected: index=%d, model=%s.", modelIndex, modelName);
+    WritePluginLog(ANDROID_LOG_INFO, "INFO", "Player model detected: index=%d, model=%s.", modelIndex, modelName);
 
     const std::string ifpPath = g_skinResolver.ResolveIFP(g_lastObservedModelName);
     if (ifpPath.empty()) {
-        LOGI("No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
     } else {
-        LOGI("Matching animation file found for %s: %s (discovery only; runtime loading is not enabled).", modelName, ifpPath.c_str());
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Matching animation file found for %s: %s (discovery only; runtime loading is not enabled).", modelName, ifpPath.c_str());
     }
 }
 
