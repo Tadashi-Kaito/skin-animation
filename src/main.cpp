@@ -13,6 +13,7 @@
 #include "SkinNameResolver.h"
 #include "IFPInspector.h"
 #include "IFPBlockRewriter.h"
+#include "AnimationPoolBudget.h"
 #include <vector>
 
 #define LOG_TAG "DamzSkinAnimation"
@@ -33,12 +34,52 @@ static void* g_lastObservedPlayer = nullptr;
 static bool g_loggedNullPlayer = false;
 static uintptr_t g_modelInfoTable = 0;
 static size_t g_modelInfoTableSize = 0;
+static uintptr_t g_numAnimationsAddress = 0;
+static uintptr_t g_numAnimBlocksAddress = 0;
+static size_t g_numAnimationsSymbolSize = 0;
+static size_t g_numAnimBlocksSymbolSize = 0;
 static int16_t g_lastObservedModelIndex = -1;
 static std::string g_lastObservedModelName;
 static bool g_loggedModelReadFailure = false;
 static unsigned int g_modelProbeFrames = 0;
 
 static void WritePluginLog(int priority, const char* level, const char* format, ...);
+
+static void LogAnimationPoolCapacity(uint32_t requiredHierarchies, const std::string& modelName) {
+    // The game globals are read-only telemetry. Refuse to read unless the
+    // dynamic symbol metadata reports the exact scalar width expected.
+    if (!g_numAnimationsAddress || !g_numAnimBlocksAddress ||
+        g_numAnimationsSymbolSize != sizeof(int32_t) ||
+        g_numAnimBlocksSymbolSize != sizeof(int32_t)) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN",
+            "Animation-pool capacity preflight unavailable for %s: counter symbols or exact 4-byte symbol sizes are missing; native load remains disabled.",
+            modelName.c_str());
+        return;
+    }
+
+    int32_t usedHierarchies = -1;
+    int32_t usedBlocks = -1;
+    if (!SafeReadMemory(&usedHierarchies, reinterpret_cast<const void*>(g_numAnimationsAddress), sizeof(usedHierarchies)) ||
+        !SafeReadMemory(&usedBlocks, reinterpret_cast<const void*>(g_numAnimBlocksAddress), sizeof(usedBlocks))) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN",
+            "Animation-pool capacity preflight could not safely read counters for %s; native load remains disabled.",
+            modelName.c_str());
+        return;
+    }
+
+    std::string reason;
+    if (CanFitPrivateIFP(usedBlocks, usedHierarchies, requiredHierarchies, &reason)) {
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Read-only animation-pool capacity estimate passed for %s: blocks=%d/%d, hierarchies=%d+%u/%d. Estimate conservatively assumes a new private block; no game memory was modified.",
+            modelName.c_str(), usedBlocks, kMaxAnimBlocks, usedHierarchies,
+            requiredHierarchies, kMaxAnimHierarchies);
+    } else {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN",
+            "Read-only animation-pool capacity estimate blocked %s: blocks=%d/%d, hierarchies=%d, requested=%u/%d; reason=%s. No game memory was modified.",
+            modelName.c_str(), usedBlocks, kMaxAnimBlocks, usedHierarchies,
+            requiredHierarchies, kMaxAnimHierarchies, reason.c_str());
+    }
+}
 
 // Check /proc/self/maps before reading a game-owned address. Android heap pointers
 // may carry a top-byte tag; strip it only for the mapping-range comparison.
@@ -140,6 +181,7 @@ static void InspectMatchedIFP(const std::string& modelName, const std::string& p
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "ANP3 preflight passed: %lu animation records, %lu nodes, %lu keyframes, %u trailing bytes.", static_cast<unsigned long>(animations.size()), static_cast<unsigned long>(totalNodes), static_cast<unsigned long>(totalKeys), trailingBytes);
         const size_t sampleCount = animations.size() < 8 ? animations.size() : 8;
         for (size_t i = 0; i < sampleCount; ++i) WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP inventory [%lu]: animation=%s, nodes=%u, keys=%u.", static_cast<unsigned long>(i), animations[i].name.c_str(), animations[i].nodeCount, animations[i].keyframeCount);
+        LogAnimationPoolCapacity(static_cast<uint32_t>(animations.size()), modelName);
         PrepareIsolatedIFPCopy(modelName, path);
     } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight: detailed animation inventory is currently enabled only for ANP3; native loading remains blocked.");
@@ -400,6 +442,12 @@ ON_MOD_LOAD() {
         g_modelInfoTable = aml->GetSym(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE");
         g_modelInfoTableSize = g_modelInfoTable
             ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_modelInfoTable)) : 0;
+        g_numAnimationsAddress = aml->GetSym(gameLib, "_ZN12CAnimManager16ms_numAnimationsE");
+        g_numAnimBlocksAddress = aml->GetSym(gameLib, "_ZN12CAnimManager16ms_numAnimBlocksE");
+        g_numAnimationsSymbolSize = g_numAnimationsAddress
+            ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_numAnimationsAddress)) : 0;
+        g_numAnimBlocksSymbolSize = g_numAnimBlocksAddress
+            ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_numAnimBlocksAddress)) : 0;
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
         ProbeGameSymbol(gameLib, "_ZN5CGame7ProcessEv", "CGame::Process()");
         ProbeGameSymbol(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE", "CModelInfo::ms_modelInfoPtrs (model-info pointer table)");
