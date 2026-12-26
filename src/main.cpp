@@ -217,6 +217,20 @@ static void ObservePlayerModel(void* player) {
 
     if (modelIndex == g_lastObservedModelIndex) return;
 
+    // Android 2.10 ARM64 layout: CPlaceable occupies 32 bytes, placing
+    // CEntity::m_pRwObject at byte offset 32. This is pointer-only telemetry:
+    // never inspect RenderWare internals or invoke animation functions here.
+    void* candidateRwObject = nullptr;
+    const bool rwObjectFieldRead = SafeReadMemory(
+        &candidateRwObject,
+        reinterpret_cast<const void*>(playerAddress + 32u),
+        sizeof(candidateRwObject));
+    const bool rwObjectTargetReadable = rwObjectFieldRead && candidateRwObject &&
+        IsReadableRange(candidateRwObject, sizeof(uintptr_t));
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Player RenderWare-object probe: fieldOffset=32, fieldReadable=%d, candidate=%p, targetMapped=%d; pointer-only diagnostic.",
+        rwObjectFieldRead ? 1 : 0, candidateRwObject, rwObjectTargetReadable ? 1 : 0);
+
     void* modelInfo = nullptr;
     const uintptr_t entryAddress = g_modelInfoTable + static_cast<uintptr_t>(modelIndex) * sizeof(uintptr_t);
     if (!SafeReadMemory(&modelInfo, reinterpret_cast<const void*>(entryAddress), sizeof(modelInfo)) || !modelInfo) {
@@ -484,6 +498,8 @@ ON_MOD_LOAD() {
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager16ms_numAnimBlocksE", "CAnimManager::ms_numAnimBlocks");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14ms_aAnimationsE", "CAnimManager::ms_aAnimations");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14ms_aAnimBlocksE", "CAnimManager::ms_aAnimBlocks");
+        ProbeGameSymbol(gameLib, "_Z30RpAnimBlendClumpIsInitializedP7RpClump", "RpAnimBlendClumpIsInitialized(RpClump*)");
+        ProbeGameSymbol(gameLib, "ClumpOffset", "RenderWare animation-clump plugin offset");
     }
 
     g_skinResolver.ClearRoots();
