@@ -18,7 +18,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.1.9, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.2.0, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -61,6 +61,7 @@ using GetAnimationBlockFn = void* (*)(const char*);
 using GetAnimationBlockIndexFn = int (*)(const char*);
 using GetAnimationByBlockFn = void* (*)(const char*, const void*);
 using AddAnimBlockRefFn = void (*)(int);
+using BlendAnimationHierFn = void* (*)(void*, void*, int, float);
 using StreamingVoidFn = void (*)();
 
 static RwStreamOpenFn g_rwStreamOpen = nullptr;
@@ -70,9 +71,14 @@ static GetAnimationBlockFn g_getAnimBlock = nullptr;
 static GetAnimationBlockIndexFn g_getAnimBlockIndex = nullptr;
 static GetAnimationByBlockFn g_getAnimationByBlock = nullptr;
 static AddAnimBlockRefFn g_addAnimBlockRef = nullptr;
+static BlendAnimationHierFn g_blendAnimationHier = nullptr;
 static StreamingVoidFn g_imGonnaUseStreamingMemory = nullptr;
 static StreamingVoidFn g_haveUsedStreamingMemory = nullptr;
 static std::vector<std::string> g_loadedPrivateBlocks;
+static void* g_activeCustomBlock = nullptr;
+static int g_activeCustomBlockIndex = -1;
+static std::string g_activeCustomModel;
+static void* g_lastVerifiedPlayerClump = nullptr;
 
 static void WritePluginLog(int priority, const char* level, const char* format, ...);
 static bool SafeReadMemory(void* destination, const void* source, size_t size);
@@ -216,7 +222,19 @@ static void TryLoadPrivateIFP(
         return;
     }
     if (IsPrivateBlockLoaded(blockName)) {
-        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Safe loader: private block %s for %s is already loaded in memory.", blockName.c_str(), modelName.c_str());
+        const int existingIdx = g_getAnimBlockIndex ? g_getAnimBlockIndex(blockName.c_str()) : -1;
+        void* existingBlk = g_getAnimBlock ? g_getAnimBlock(blockName.c_str()) : nullptr;
+        g_activeCustomBlock = existingBlk;
+        g_activeCustomBlockIndex = existingIdx;
+        g_activeCustomModel = modelName;
+        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Safe loader: reactivated cached private block %s (index=%d) for %s.", blockName.c_str(), existingIdx, modelName.c_str());
+        if (existingBlk && g_blendAnimationHier && g_lastVerifiedPlayerClump && g_getAnimationByBlock) {
+            void* idleHier = g_getAnimationByBlock("IDLE_stance", existingBlk);
+            if (idleHier) {
+                void* assoc = g_blendAnimationHier(g_lastVerifiedPlayerClump, idleHier, 0x2, 8.0f);
+                WritePluginLog(ANDROID_LOG_INFO, "INFO", "Playback test [cached %s]: BlendAnimation(IDLE_stance) -> assoc=%p.", blockName.c_str(), assoc);
+            }
+        }
         return;
     }
     if (!g_rwStreamOpen || !g_rwStreamClose || !g_loadAnimFile ||
@@ -293,8 +311,11 @@ static void TryLoadPrivateIFP(
 
     g_addAnimBlockRef(loadedIndex);
     g_loadedPrivateBlocks.push_back(blockName);
+    g_activeCustomBlock = loadedBlock;
+    g_activeCustomBlockIndex = loadedIndex;
+    g_activeCustomModel = modelName;
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
-        "Safe loader SUCCESS: model=%s, block=%s, index=%d, blockPtr=%p (after: blocks=%d/%d, anims=%d/%d). Playback not triggered yet.",
+        "Safe loader SUCCESS: model=%s, block=%s, index=%d, blockPtr=%p (after: blocks=%d/%d, anims=%d/%d).",
         modelName.c_str(), blockName.c_str(), loadedIndex, loadedBlock,
         blocksAfter, kMaxAnimBlocks, animsAfter, kMaxAnimHierarchies);
 
@@ -308,6 +329,23 @@ static void TryLoadPrivateIFP(
         const char* animName = animations[i].name.c_str();
         void* hier = g_getAnimationByBlock(animName, loadedBlock);
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP sample hierarchy [%s]: %s=%p.", blockName.c_str(), animName, hier);
+    }
+
+    if (g_blendAnimationHier && g_lastVerifiedPlayerClump) {
+        void* idleHier = g_getAnimationByBlock("IDLE_stance", loadedBlock);
+        if (idleHier) {
+            void* assoc = g_blendAnimationHier(g_lastVerifiedPlayerClump, idleHier, 0x2, 8.0f);
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Playback test [%s]: BlendAnimation(clump=%p, IDLE_stance=%p, flags=0x2, delta=8.0) -> assoc=%p.",
+                blockName.c_str(), g_lastVerifiedPlayerClump, idleHier, assoc);
+        } else {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Playback test skipped for %s: IDLE_stance hierarchy not found.", blockName.c_str());
+        }
+    } else {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN",
+            "Playback test skipped for %s: BlendAnimation=%p, clump=%p.",
+            blockName.c_str(), reinterpret_cast<void*>(g_blendAnimationHier), g_lastVerifiedPlayerClump);
     }
 }
 
@@ -434,10 +472,14 @@ static void ProbePlayerClump(void* candidateRwObject) {
             IsReadableRange(frameArrayPtr, sizeof(uintptr_t));
     }
 
+    const bool plausible = (numBones > 0 && numBones <= 256);
+    if (plausible) {
+        g_lastVerifiedPlayerClump = candidateRwObject;
+    }
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
-        "Player clump ABI probe: type=rpCLUMP, ClumpOffset=%d, pluginData=%p, numBones=%d, framesPtr=%p, framesMapped=%d, plausible=%d. Read-only; no RenderWare or animation APIs called.",
+        "Player clump ABI probe: type=rpCLUMP, ClumpOffset=%d, pluginData=%p, numBones=%d, framesPtr=%p, framesMapped=%d, plausible=%d.",
         clumpOffset, blendData, numBones, frameArrayPtr, frameArrayMapped ? 1 : 0,
-        (numBones > 0 && numBones <= 256) ? 1 : 0);
+        plausible ? 1 : 0);
 }
 
 static void ObservePlayerModel(void* player) {
@@ -530,6 +572,12 @@ static void ObservePlayerModel(void* player) {
 
     const std::string ifpPath = g_skinResolver.ResolveIFP(g_lastObservedModelName);
     if (ifpPath.empty()) {
+        if (g_activeCustomBlock) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO", "Clearing active custom block (%s) on switch to %s; falling back to vanilla animations.", g_activeCustomModel.c_str(), modelName);
+            g_activeCustomBlock = nullptr;
+            g_activeCustomBlockIndex = -1;
+            g_activeCustomModel.clear();
+        }
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
     } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "Matching animation file found for %s: %s; starting read-only IFP preflight.", modelName, ifpPath.c_str());
@@ -725,6 +773,7 @@ ON_MOD_LOAD() {
         g_getAnimBlockIndex = reinterpret_cast<GetAnimationBlockIndexFn>(aml->GetSym(gameLib, "_ZN12CAnimManager22GetAnimationBlockIndexEPKc"));
         g_getAnimationByBlock = reinterpret_cast<GetAnimationByBlockFn>(aml->GetSym(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock"));
         g_addAnimBlockRef = reinterpret_cast<AddAnimBlockRefFn>(aml->GetSym(gameLib, "_ZN12CAnimManager15AddAnimBlockRefEi"));
+        g_blendAnimationHier = reinterpret_cast<BlendAnimationHierFn>(aml->GetSym(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif"));
         g_imGonnaUseStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming25ImGonnaUseStreamingMemoryEv"));
         g_haveUsedStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming24IHaveUsedStreamingMemoryEv"));
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
@@ -763,6 +812,9 @@ ON_MOD_LOAD() {
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager17GetAnimationBlockEPKc", "CAnimManager::GetAnimationBlock(char const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock", "CAnimManager::GetAnimation(char const*, CAnimBlock const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif", "CAnimManager::BlendAnimation(RpClump*, CAnimBlendHierarchy*, int, float)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClump12AssocGroupId11AnimationIdf", "CAnimManager::BlendAnimation(RpClump*, AssocGroupId, AnimationId, float)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager12AddAnimationEP7RpClump12AssocGroupId11AnimationId", "CAnimManager::AddAnimation(RpClump*, AssocGroupId, AnimationId)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager19AddAnimationAndSyncEP7RpClumpP21CAnimBlendAssociation12AssocGroupId11AnimationId", "CAnimManager::AddAnimationAndSync(RpClump*, CAnimBlendAssociation*, AssocGroupId, AnimationId)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager17RegisterAnimBlockEPKc", "CAnimManager::RegisterAnimBlock(char const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager15AddAnimBlockRefEi", "CAnimManager::AddAnimBlockRef(int)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager18RemoveAnimBlockRefEi", "CAnimManager::RemoveAnimBlockRef(int)");
