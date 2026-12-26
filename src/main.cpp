@@ -16,10 +16,11 @@
 #include "AnimationPoolBudget.h"
 #include <vector>
 #include <unordered_map>
+#include <initializer_list>
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.4.0, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.5.0, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -92,17 +93,26 @@ static void* g_originalAddAnimationGroup = nullptr;
 static void* g_originalAddAnimationAndSyncGroup = nullptr;
 static GetAnimAssociationByIdFn g_getAnimAssociationById = nullptr;
 
-// Runtime-discovered byte offset of m_pHierarchy inside the static/template
+// Runtime-verified byte offset of m_pHierarchy inside the static/template
 // association returned by CAnimManager::GetAnimAssociation(AssocGroupId, AnimationId).
-static size_t g_assocHierOffset = 0;
-static bool g_assocHierOffsetKnown = false;
-static bool g_loggedAssocProbe = false;
+// Verified twice on GTA SA Android 2.10 ARM64 (Build #129): offset=24.
+static size_t g_assocHierOffset = 24u;
+static bool g_assocHierOffsetKnown = true;
 static int g_groupSwapDepth = 0;
+
+// Cached writable address range for template association slots so the hot hook
+// path NEVER opens /proc/self/maps repeatedly (which causes severe stalls/freezes).
+static uintptr_t g_cachedRwStart = 0;
+static uintptr_t g_cachedRwEnd = 0;
 
 // Maps vanilla CAnimBlendHierarchy* (from "ped") -> custom CAnimBlendHierarchy*
 // for each loaded private block, keyed by block name.
 static std::unordered_map<std::string, std::unordered_map<const void*, void*>> g_blockHierarchyMaps;
 static std::unordered_map<const void*, void*> g_activeHierarchyMap;
+// Safe locomotion map for walk-style groups (e.g. group=56 woman/busywoman).
+// Keyed by GTA SA global AnimationId: 0=walk, 1=run, 2=sprint, 3=idle, 5=walk_start.
+static std::unordered_map<std::string, std::unordered_map<int, void*>> g_blockLocomotionMaps;
+static std::unordered_map<int, void*> g_activeLocomotionMap;
 static unsigned int g_loggedReplacedCount = 0;
 static unsigned int g_loggedGroupBlendCount = 0;
 static unsigned int g_loggedGroupAddCount = 0;
@@ -177,7 +187,7 @@ static bool IsReadableRange(const void* pointer, size_t size) {
     return readable;
 }
 
-static bool IsWritableRange(const void* pointer, size_t size) {
+static bool __attribute__((unused)) IsWritableRange(const void* pointer, size_t size) {
     if (!pointer || size == 0) return false;
     const uintptr_t taggedAddress = reinterpret_cast<uintptr_t>(pointer);
     const uintptr_t address = taggedAddress & static_cast<uintptr_t>(0x00FFFFFFFFFFFFFFULL);
@@ -196,6 +206,36 @@ static bool IsWritableRange(const void* pointer, size_t size) {
             permissions[0] == 'r' && permissions[1] == 'w' &&
             address >= static_cast<uintptr_t>(start) &&
             rangeEnd <= static_cast<uintptr_t>(end)) {
+            writable = true;
+            break;
+        }
+    }
+    fclose(maps);
+    return writable;
+}
+
+static bool IsSlotWritableCached(const void* pointer, size_t size) {
+    if (!pointer || size == 0) return false;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(pointer) & static_cast<uintptr_t>(0x00FFFFFFFFFFFFFFULL);
+    if (!addr || addr > UINTPTR_MAX - size) return false;
+    const uintptr_t end = addr + size;
+    if (g_cachedRwStart && addr >= g_cachedRwStart && end <= g_cachedRwEnd) {
+        return true;
+    }
+
+    FILE* maps = fopen("/proc/self/maps", "r");
+    if (!maps) return false;
+    bool writable = false;
+    char line[512];
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long long start = 0, rangeEnd = 0;
+        char perms[5] = {};
+        if (sscanf(line, "%llx-%llx %4s", &start, &rangeEnd, perms) == 3 &&
+            perms[0] == 'r' && perms[1] == 'w' &&
+            addr >= static_cast<uintptr_t>(start) &&
+            end <= static_cast<uintptr_t>(rangeEnd)) {
+            g_cachedRwStart = static_cast<uintptr_t>(start);
+            g_cachedRwEnd = static_cast<uintptr_t>(rangeEnd);
             writable = true;
             break;
         }
@@ -253,7 +293,32 @@ static size_t BuildAndActivateHierarchyMap(
         }
     }
 
+    auto& locoMap = g_blockLocomotionMaps[blockName];
+    if (locoMap.empty()) {
+        auto findFirst = [&](std::initializer_list<const char*> candidates) -> void* {
+            for (const char* name : candidates) {
+                void* hier = g_getAnimationByBlock(name, customBlock);
+                if (hier) return hier;
+            }
+            return nullptr;
+        };
+        if (void* h = findFirst({"WALK_player", "WALK_civi", "WOMAN_walknorm", "WOMAN_walkbusy"})) locoMap[0] = h;
+        if (void* h = findFirst({"RUN_player", "RUN_civi", "WOMAN_run", "WOMAN_runbusy"})) locoMap[1] = h;
+        if (void* h = findFirst({"sprint_civi", "sprint_panic", "SPRINT_civi", "SPRINT_panic", "WOMAN_runpanic", "RUN_player"})) locoMap[2] = h;
+        if (void* h = findFirst({"IDLE_stance", "WOMAN_idlestance"})) locoMap[3] = h;
+        if (void* h = findFirst({"WALK_start"})) locoMap[5] = h;
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Locomotion map built [%s]: walk=%p, run=%p, sprint=%p, idle=%p, walkStart=%p.",
+            blockName.c_str(),
+            locoMap.count(0) ? locoMap[0] : nullptr,
+            locoMap.count(1) ? locoMap[1] : nullptr,
+            locoMap.count(2) ? locoMap[2] : nullptr,
+            locoMap.count(3) ? locoMap[3] : nullptr,
+            locoMap.count(5) ? locoMap[5] : nullptr);
+    }
+
     g_activeHierarchyMap = blockMap;
+    g_activeLocomotionMap = locoMap;
     g_loggedReplacedCount = 0;
     g_loggedGroupBlendCount = 0;
     g_loggedGroupAddCount = 0;
@@ -291,78 +356,39 @@ struct ScopedGroupHierarchySwap {
     ScopedGroupHierarchySwap(const char* hookName, void* clump, int assocGroup, int animId) {
         if (g_groupSwapDepth > 0) return;
         if (!clump || clump != g_lastVerifiedPlayerClump) return;
-        if (!g_activeCustomBlock || g_activeHierarchyMap.empty() || !g_getAnimAssociationById) return;
+        if (!g_activeCustomBlock || !g_getAnimAssociationById || !g_assocHierOffsetKnown) return;
+
+        // Safe selective override: only swap core locomotion animIds (walk=0, run=1,
+        // sprint=2, idle=3, walk_start=5). Combat (group=33/34) and crouch/weapon
+        // transitions (group=0 animId=41, 55) caused punch bugs and crouch freezes
+        // in Build #129, so they intentionally fall back to vanilla animations.
+        if (animId < 0 || animId > 5) return;
+        if (assocGroup == 0 || assocGroup == 33 || assocGroup == 34) return;
+
+        auto lit = g_activeLocomotionMap.find(animId);
+        if (lit == g_activeLocomotionMap.end() || !lit->second) return;
 
         void* baseAssoc = g_getAnimAssociationById(assocGroup, animId);
         if (!baseAssoc) return;
 
-        const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(baseAssoc);
-        if (!g_assocHierOffsetKnown) {
-            void* foundVanilla = nullptr;
-            void* foundCustom = nullptr;
-            size_t foundOffset = 0;
-            for (size_t off = 0; off <= 64u; off += sizeof(void*)) {
-                void* candidate = nullptr;
-                if (!SafeReadMemory(&candidate, reinterpret_cast<const void*>(baseAddr + off), sizeof(candidate))) {
-                    break;
-                }
-                auto it = g_activeHierarchyMap.find(candidate);
-                if (it != g_activeHierarchyMap.end() && it->second) {
-                    foundVanilla = candidate;
-                    foundCustom = it->second;
-                    foundOffset = off;
-                    break;
-                }
-            }
-            if (foundVanilla && foundCustom) {
-                g_assocHierOffset = foundOffset;
-                g_assocHierOffsetKnown = true;
-                WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                    "Discovered CAnimBlendAssociation::m_pHierarchy offset=%zu via %s(group=%d, animId=%d): baseAssoc=%p, vanilla=%p -> custom=%p.",
-                    foundOffset, hookName, assocGroup, animId, baseAssoc, foundVanilla, foundCustom);
-            } else if (!g_loggedAssocProbe) {
-                g_loggedAssocProbe = true;
-                char slotsHex[256] = {};
-                size_t pos = 0;
-                for (size_t off = 0; off <= 48u && pos + 24 < sizeof(slotsHex); off += sizeof(void*)) {
-                    void* candidate = nullptr;
-                    if (!SafeReadMemory(&candidate, reinterpret_cast<const void*>(baseAddr + off), sizeof(candidate))) break;
-                    pos += static_cast<size_t>(snprintf(slotsHex + pos, sizeof(slotsHex) - pos, "+%zu=%p ", off, candidate));
-                }
-                WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                    "Assoc probe miss on %s(group=%d, animId=%d) baseAssoc=%p: %s",
-                    hookName, assocGroup, animId, baseAssoc, slotsHex);
-            }
-        }
+        void* candidateSlot = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(baseAssoc) + g_assocHierOffset);
+        if (!IsSlotWritableCached(candidateSlot, sizeof(void*))) return;
 
-        if (!g_assocHierOffsetKnown) return;
-
-        void* candidateSlot = reinterpret_cast<void*>(baseAddr + g_assocHierOffset);
-        void* vanillaHier = nullptr;
-        if (!SafeReadMemory(&vanillaHier, candidateSlot, sizeof(vanillaHier)) || !vanillaHier) return;
-
-        auto it = g_activeHierarchyMap.find(vanillaHier);
-        if (it == g_activeHierarchyMap.end() || !it->second) return;
-
-        if (!IsWritableRange(candidateSlot, sizeof(void*))) {
-            WritePluginLog(ANDROID_LOG_WARN, "WARN",
-                "Group swap skipped on %s(group=%d, animId=%d): slot %p is not writable.",
-                hookName, assocGroup, animId, candidateSlot);
-            return;
-        }
+        void* vanillaHier = *reinterpret_cast<void**>(candidateSlot);
+        if (!vanillaHier || vanillaHier == lit->second) return;
 
         slot = reinterpret_cast<void**>(candidateSlot);
         originalHier = vanillaHier;
-        *slot = it->second;
+        *slot = lit->second;
         active = true;
         ++g_groupSwapDepth;
 
         if (g_loggedGroupSwapCount < 24) {
             ++g_loggedGroupSwapCount;
             WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                "Group swap [%s]: %s(group=%d, animId=%d) hier %p -> %p [%u/24].",
+                "Loco swap [%s]: %s(group=%d, animId=%d) hier %p -> %p [%u/24].",
                 g_activeCustomModel.c_str(), hookName, assocGroup, animId,
-                vanillaHier, it->second, g_loggedGroupSwapCount);
+                vanillaHier, lit->second, g_loggedGroupSwapCount);
         }
     }
 
@@ -836,6 +862,7 @@ static void ObservePlayerModel(void* player) {
             g_activeCustomBlockIndex = -1;
             g_activeCustomModel.clear();
             g_activeHierarchyMap.clear();
+            g_activeLocomotionMap.clear();
         }
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
     } else {
@@ -1135,5 +1162,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and per-skin hierarchy + group-association override (with runtime m_pHierarchy discovery and automatic vanilla fallback) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and safe cached-range locomotion override (walk/run/sprint/idle/walk_start; combat & crouch fallback to vanilla) are enabled.");
 }
