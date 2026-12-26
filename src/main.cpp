@@ -108,10 +108,27 @@ static void ObservePlayerModel(void* player) {
     }
 
     char modelName[21] = {};
-    const uintptr_t nameAddress = reinterpret_cast<uintptr_t>(modelInfo) + 12u;
-    if (!SafeReadMemory(modelName, reinterpret_cast<const void*>(nameAddress), sizeof(modelName)) ||
-        !memchr(modelName, '\\0', sizeof(modelName))) {
-        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Model name field for index %d is unreadable or not NUL-terminated; will retry.", modelIndex);
+    const uintptr_t modelInfoAddress = reinterpret_cast<uintptr_t>(modelInfo);
+    const uintptr_t nameAddress = modelInfoAddress + 12u;
+    const bool nameRangeReadable = nameAddress >= modelInfoAddress &&
+        IsReadableRange(reinterpret_cast<const void*>(nameAddress), sizeof(modelName));
+    const bool nameRead = nameRangeReadable &&
+        SafeReadMemory(modelName, reinterpret_cast<const void*>(nameAddress), sizeof(modelName));
+    if (!nameRead || !memchr(modelName, '\0', sizeof(modelName))) {
+        if (nameRead) {
+            char bytesHex[21 * 3 + 1] = {};
+            for (size_t i = 0; i < sizeof(modelName); ++i) {
+                snprintf(bytesHex + i * 3, sizeof(bytesHex) - i * 3, "%02X%s",
+                         static_cast<unsigned char>(modelName[i]), i + 1 == sizeof(modelName) ? "" : " ");
+            }
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Model name for index %d has no NUL in 21 bytes (modelInfo=%p, name=%p, bytes=%s); ABI/layout needs review.",
+                modelIndex, modelInfo, reinterpret_cast<void*>(nameAddress), bytesHex);
+        } else {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Model name range for index %d is unreadable (modelInfo=%p, name=%p, rangeReadable=%d); ABI/layout needs review.",
+                modelIndex, modelInfo, reinterpret_cast<void*>(nameAddress), nameRangeReadable ? 1 : 0);
+        }
         return;
     }
 
@@ -144,7 +161,7 @@ static void HookedGameProcess() {
     if (!g_findPlayerPed) return;
 
     // This call is made from the game's own process loop, not OnModLoad.
-    // Do not dereference the returned pointer in this diagnostic stage.
+    // Observe the returned player pointer using guarded, mapping-checked field reads.
     void* player = g_findPlayerPed(-1);
     if (!player) {
         if (!g_loggedNullPlayer) {
