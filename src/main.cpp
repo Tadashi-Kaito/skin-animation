@@ -20,7 +20,7 @@
 
 #define LOG_TAG "DamzSkinAnimation"
 
-MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.6.0, DamzMods)
+MYMOD(net.damz.skinanimation64, DamzSkinAnimation, 0.7.0, DamzMods)
 
 static SkinNameResolver g_skinResolver;
 static char g_logPath[PATH_MAX] = {};
@@ -117,7 +117,8 @@ static unsigned int g_loggedReplacedCount = 0;
 static unsigned int g_loggedGroupBlendCount = 0;
 static unsigned int g_loggedGroupAddCount = 0;
 static unsigned int g_loggedGroupSyncCount = 0;
-static unsigned int g_loggedGroupSwapCount = 0;
+static unsigned int g_loggedGroupSwapPerId[6] = {0, 0, 0, 0, 0, 0};
+static bool g_loggedAssocLayoutProbe = false;
 
 static void WritePluginLog(int priority, const char* level, const char* format, ...);
 static bool SafeReadMemory(void* destination, const void* source, size_t size);
@@ -323,7 +324,8 @@ static size_t BuildAndActivateHierarchyMap(
     g_loggedGroupBlendCount = 0;
     g_loggedGroupAddCount = 0;
     g_loggedGroupSyncCount = 0;
-    g_loggedGroupSwapCount = 0;
+    for (int i = 0; i < 6; ++i) g_loggedGroupSwapPerId[i] = 0;
+    g_loggedAssocLayoutProbe = false;
     return blockMap.size();
 }
 
@@ -344,13 +346,42 @@ static void* HookedBlendAnimationHier(void* clump, void* hierarchy, int flags, f
     return reinterpret_cast<BlendAnimationHierFn>(g_originalBlendAnimationHier)(clump, hierarchy, flags, delta);
 }
 
-// Zero-mutation safe locomotion override (v0.6.0):
+// Zero-mutation safe locomotion override (v0.7.0):
 // NEVER mutate CAnimBlendStaticAssociation in memory (Build #129/#130 proved that
 // swapping only m_pHierarchy at +24 leaves m_pSequenceArray at +16 pointing to the
 // vanilla array, causing an immediate freeze on walk/run/crouch).
-// Instead, redirect core looping locomotion (0=walk, 1=run, 2=sprint, 3=idle)
-// directly to the original CAnimManager::BlendAnimation(RpClump*, Hierarchy*, flags, delta)
-// which allocates a clean, self-consistent CAnimBlendAssociation from the custom hierarchy.
+// Instead:
+// 1. Read vanilla m_nFlags / m_nAnimId / m_nAnimGroup READ-ONLY from GetAnimAssociation
+//    so root-motion / movement flags (e.g. ASSOC_MOVEMENT) are preserved.
+// 2. Call original BlendAnimation(clump, customHier, blendFlags, delta).
+// 3. Only write m_nAnimGroup / m_nAnimId / m_nFlags onto the new CAnimBlendAssociation
+//    when its runtime layout matches verified sentinels (m_pHierarchy == customHier).
+static bool ReadStaticAssocFlags(int assocGroup, int animId, uint16_t* outFlags,
+                                 uint16_t* rawW8, uint16_t* rawW10, uint16_t* rawW12, uint16_t* rawW14) {
+    if (!g_getAnimAssociationById) return false;
+    void* baseAssoc = g_getAnimAssociationById(assocGroup, animId);
+    if (!baseAssoc) return false;
+    const auto baseAddr = reinterpret_cast<uintptr_t>(baseAssoc);
+    if (!IsReadableRange(baseAssoc, 32)) return false;
+
+    const uint16_t w8  = *reinterpret_cast<const uint16_t*>(baseAddr + 8);
+    const uint16_t w10 = *reinterpret_cast<const uint16_t*>(baseAddr + 10);
+    const uint16_t w12 = *reinterpret_cast<const uint16_t*>(baseAddr + 12);
+    const uint16_t w14 = *reinterpret_cast<const uint16_t*>(baseAddr + 14);
+    if (rawW8)  *rawW8  = w8;
+    if (rawW10) *rawW10 = w10;
+    if (rawW12) *rawW12 = w12;
+    if (rawW14) *rawW14 = w14;
+
+    const int16_t tplAnimId = static_cast<int16_t>(w10);
+    const int16_t tplAnimGroup = static_cast<int16_t>(w12);
+    if (tplAnimId == animId && tplAnimGroup == assocGroup && outFlags) {
+        *outFlags = w14;
+        return true;
+    }
+    return false;
+}
+
 static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int assocGroup, int animId, float delta) {
     if (g_groupSwapDepth > 0) return nullptr;
     if (!clump || clump != g_lastVerifiedPlayerClump) return nullptr;
@@ -364,17 +395,49 @@ static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int as
     auto lit = g_activeLocomotionMap.find(animId);
     if (lit == g_activeLocomotionMap.end() || !lit->second) return nullptr;
 
+    uint16_t tplFlags = 0x2;
+    uint16_t w8 = 0, w10 = 0, w12 = 0, w14 = 0;
+    const bool tplVerified = ReadStaticAssocFlags(assocGroup, animId, &tplFlags, &w8, &w10, &w12, &w14);
+    // Preserve vanilla flags (including movement/root-motion & loop flags).
+    const int blendFlags = tplVerified ? static_cast<int>(tplFlags) : 0x2;
+
     ++g_groupSwapDepth;
     void* assoc = reinterpret_cast<BlendAnimationHierFn>(g_originalBlendAnimationHier)(
-        clump, lit->second, 0x2, delta > 0.0f ? delta : 4.0f);
+        clump, lit->second, blendFlags, delta > 0.0f ? delta : 4.0f);
     --g_groupSwapDepth;
 
-    if (g_loggedGroupSwapCount < 24) {
-        ++g_loggedGroupSwapCount;
+    bool assocTagged = false;
+    if (assoc && tplVerified) {
+        const auto aAddr = reinterpret_cast<uintptr_t>(assoc);
+        if (IsSlotWritableCached(assoc, 72)) {
+            void* hierAt40 = *reinterpret_cast<void* const*>(aAddr + 40);
+            int16_t idAt68 = *reinterpret_cast<const int16_t*>(aAddr + 68);
+            if (hierAt40 == lit->second && idAt68 == -1) {
+                *reinterpret_cast<int16_t*>(aAddr + 26) = static_cast<int16_t>(assocGroup);
+                *reinterpret_cast<int16_t*>(aAddr + 68) = static_cast<int16_t>(animId);
+                *reinterpret_cast<uint16_t*>(aAddr + 70) = tplFlags;
+                assocTagged = true;
+            } else if (!g_loggedAssocLayoutProbe) {
+                g_loggedAssocLayoutProbe = true;
+                WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                    "Assoc layout probe [%s]: assoc=%p customHier=%p h@40=%p g@26=%d id@68=%d f@70=0x%x (tag skipped safely).",
+                    g_activeCustomModel.c_str(), assoc, lit->second, hierAt40,
+                    static_cast<int>(*reinterpret_cast<const int16_t*>(aAddr + 26)),
+                    static_cast<int>(idAt68),
+                    static_cast<unsigned int>(*reinterpret_cast<const uint16_t*>(aAddr + 70)));
+            }
+        }
+    }
+
+    if (animId >= 0 && animId < 6 && g_loggedGroupSwapPerId[animId] < 4) {
+        ++g_loggedGroupSwapPerId[animId];
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
-            "Loco redirect [%s]: %s(group=%d, animId=%d, delta=%.2f) -> customHier=%p assoc=%p [%u/24].",
+            "Loco redirect [%s]: %s(group=%d, animId=%d, delta=%.2f) tplOk=%d flags=0x%x raw=[%u,%u,%u,0x%x] tagged=%d -> hier=%p assoc=%p [%u/4].",
             g_activeCustomModel.c_str(), hookName, assocGroup, animId, delta,
-            lit->second, assoc, g_loggedGroupSwapCount);
+            tplVerified ? 1 : 0, static_cast<unsigned int>(blendFlags),
+            static_cast<unsigned int>(w8), static_cast<unsigned int>(w10),
+            static_cast<unsigned int>(w12), static_cast<unsigned int>(w14),
+            assocTagged ? 1 : 0, lit->second, assoc, g_loggedGroupSwapPerId[animId]);
     }
     return assoc;
 }
@@ -1147,5 +1210,5 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation BlendAnimation(hier) locomotion redirect (walk/run/sprint/idle; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving BlendAnimation(hier) locomotion redirect v0.7.0 (walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
