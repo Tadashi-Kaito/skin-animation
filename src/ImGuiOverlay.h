@@ -1,0 +1,13 @@
+#pragma once
+
+#include <cstdint>
+#include "SkinAnimMenu.h"
+
+namespace damz::ui {
+
+void InitializeOverlay(SkinAnimMenuState* state, const SkinAnimMenuCallbacks* callbacks);
+void RenderOverlayFrame(int viewportWidth, int viewportHeight);
+bool HandleOverlayTouch(int action, float x, float y);
+void ShutdownOverlay();
+
+} // namespace damz::ui
