@@ -475,7 +475,12 @@ ON_MOD_LOAD() {
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager17GetAnimationBlockEPKc", "CAnimManager::GetAnimationBlock(char const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager12GetAnimationEPKcPK10CAnimBlock", "CAnimManager::GetAnimation(char const*, CAnimBlock const*)");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14BlendAnimationEP7RpClumpP19CAnimBlendHierarchyif", "CAnimManager::BlendAnimation(RpClump*, CAnimBlendHierarchy*, int, float)");
-        ProbeGameSymbol(gameLib, "_ZN12CAnimManager17ms_numAnimationsE", "CAnimManager::ms_numAnimations");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager17RegisterAnimBlockEPKc", "CAnimManager::RegisterAnimBlock(char const*)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager15AddAnimBlockRefEi", "CAnimManager::AddAnimBlockRef(int)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager18RemoveAnimBlockRefEi", "CAnimManager::RemoveAnimBlockRef(int)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager22GetAnimationBlockIndexEPKc", "CAnimManager::GetAnimationBlockIndex(char const*)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager15RemoveAnimBlockEi", "CAnimManager::RemoveAnimBlock(int)");
+        ProbeGameSymbol(gameLib, "_ZN12CAnimManager16ms_numAnimationsE", "CAnimManager::ms_numAnimations");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager16ms_numAnimBlocksE", "CAnimManager::ms_numAnimBlocks");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14ms_aAnimationsE", "CAnimManager::ms_aAnimations");
         ProbeGameSymbol(gameLib, "_ZN12CAnimManager14ms_aAnimBlocksE", "CAnimManager::ms_aAnimBlocks");
