@@ -15,5 +15,5 @@ LOCAL_SRC_FILES := \
     third_party/imgui/imgui_tables.cpp \
     third_party/imgui/imgui_widgets.cpp \
     third_party/imgui/backends/imgui_impl_opengl3.cpp
-LOCAL_LDLIBS := -llog -lGLESv3
+LOCAL_LDLIBS := -llog -lGLESv3 -lEGL -ldl
 include $(BUILD_SHARED_LIBRARY)
