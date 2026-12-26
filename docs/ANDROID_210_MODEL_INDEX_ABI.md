@@ -13,6 +13,7 @@ The Android 2.10 matching source declares:
 - `CBaseModelInfo` is polymorphic (has a vtable); its protected fields begin with the vptr, then `uint32 m_hashKey`, then `char m_modelName[21]`.
 - `CModelInfo::ms_modelInfoPtrs` has 20,000 pointer entries.
 - The matching `player.h` declares `CPlayerPed *FindPlayerPed(Int32 Player = -1)`; `-1` is the source default for the local player.
+- `Game.h` declares `CGame::Process()` as a static method. The current hook's no-argument function-pointer shape therefore matches the source declaration (the runtime hook still needs device confirmation).
 
 ## Derived ARM64 layout candidate
 
@@ -43,6 +44,16 @@ For a model-info object, the polymorphic base contributes an 8-byte vptr at offs
 
 This diagnostic call path still requires confirmation on the user's actual device through a fresh log. A successful hook-install message alone does not prove that the hook is executing or that the returned pointer is valid.
 
+## IFP loading and streaming safety findings
+
+The matching source shows two relevant native paths:
+
+- `CAnimManager::RegisterAnimBlock(name)` reserves/finds a block record and returns its index. It does not parse an IFP file or populate animation hierarchies.
+- `CAnimManager::LoadAnimFile(RwStream*, ...)` parses from an already-open RenderWare stream and mutates the animation-block and animation pools.
+- The convenience overload `CAnimManager::LoadAnimFile(const char*)` calls `RwStreamOpen(...)` and immediately passes the result to the parser without checking whether the stream is null.
+
+Consequently, calling the filename overload with an arbitrary loose-file path is not a safe implementation strategy: a missing/unopenable path can pass a null stream into the parser. Calling `RegisterAnimBlock` alone is also insufficient. The plugin still needs a verified stream source, pool-capacity/lifecycle handling, association-group creation, and a safe way to attach the resulting animation to the current skin. None of those runtime operations is enabled yet.
+
 ## Safety gates before model-memory reads
 
 The source-derived offsets are not a substitute for binary/runtime validation. Before enabling any read, verify:
@@ -53,4 +64,4 @@ The source-derived offsets are not a substitute for binary/runtime validation. B
 4. The model index is within [0, 19999], and the model table entry is non-null and readable.
 5. The model-info name is bounded and NUL-terminated within its 21-byte field.
 
-Until those gates are satisfied, do not dereference the player pointer or model table. This document records candidate offsets and the current pointer-only diagnostic stage; it does not claim live skin-name detection works.
+Until those gates are satisfied, do not dereference the player pointer or model table. This document records candidate offsets and the current pointer-only diagnostic stage; it does not claim live skin-name detection or IFP playback works.
