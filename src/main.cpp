@@ -44,6 +44,7 @@ static bool g_loggedModelReadFailure = false;
 static unsigned int g_modelProbeFrames = 0;
 
 static void WritePluginLog(int priority, const char* level, const char* format, ...);
+static bool SafeReadMemory(void* destination, const void* source, size_t size);
 
 static void LogAnimationPoolCapacity(uint32_t requiredHierarchies, const std::string& modelName) {
     // The game globals are read-only telemetry. Refuse to read unless the
