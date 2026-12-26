@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "SkinNameResolver.h"
 #include "IFPInspector.h"
+#include "IFPBlockRewriter.h"
 #include <vector>
 
 #define LOG_TAG "DamzSkinAnimation"
@@ -74,6 +75,48 @@ static bool SafeReadMemory(void* destination, const void* source, size_t size) {
     return true;
 }
 
+static std::string MakePrivateBlockName(const std::string& modelName) {
+    uint32_t hash = 2166136261u;
+    std::string prefix;
+    for (unsigned char ch : modelName) {
+        const unsigned char upper = (ch >= 'a' && ch <= 'z') ? static_cast<unsigned char>(ch - 'a' + 'A') : ch;
+        hash ^= upper;
+        hash *= 16777619u;
+        if (prefix.size() < 8 && ((upper >= 'A' && upper <= 'Z') || (upper >= '0' && upper <= '9') || upper == '_'))
+            prefix.push_back(static_cast<char>(upper));
+    }
+    if (prefix.empty()) prefix = "SKIN";
+    char suffix[5] = {};
+    snprintf(suffix, sizeof(suffix), "%04X", static_cast<unsigned int>(hash & 0xFFFFu));
+    return std::string("D") + prefix + suffix;
+}
+
+static void PrepareIsolatedIFPCopy(const std::string& modelName, const std::string& sourcePath) {
+    if (!aml) return;
+    const char* androidFiles = aml->GetAndroidDataPath();
+    if (!androidFiles || !*androidFiles) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP preparation skipped: Android files path is unavailable.");
+        return;
+    }
+    const std::string directory = std::string(androidFiles) + "/DamzMods/SkinAnimation/Prepared";
+    if (!aml->CreateDirRecursive(directory.c_str())) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP preparation skipped: cannot create %s.", directory.c_str());
+        return;
+    }
+    const std::string blockName = MakePrivateBlockName(modelName);
+    const std::string outputPath = directory + "/" + blockName + ".ifp";
+    std::string error;
+    if (!RewriteANP23BlockName(sourcePath, outputPath, blockName, &error)) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP copy preparation failed for %s (%s): %s; source file was preserved.", modelName.c_str(), blockName.c_str(), error.c_str());
+        return;
+    }
+    IFPMetadata prepared;
+    if (!InspectIFPHeader(outputPath, prepared, &error) || prepared.blockName != blockName) {
+        WritePluginLog(ANDROID_LOG_ERROR, "ERROR", "Private IFP copy verification failed for %s: %s.", modelName.c_str(), error.c_str());
+        return;
+    }
+    WritePluginLog(ANDROID_LOG_INFO, "INFO", "Private IFP copy prepared and verified: model=%s, privateBlock=%s, path=%s. This is disk preparation only; game animation pools and player associations remain untouched.", modelName.c_str(), blockName.c_str(), outputPath.c_str());
+}
 static void InspectMatchedIFP(const std::string& modelName, const std::string& path) {
     IFPMetadata metadata;
     std::string error;
@@ -97,6 +140,7 @@ static void InspectMatchedIFP(const std::string& modelName, const std::string& p
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "ANP3 preflight passed: %lu animation records, %lu nodes, %lu keyframes, %u trailing bytes.", static_cast<unsigned long>(animations.size()), static_cast<unsigned long>(totalNodes), static_cast<unsigned long>(totalKeys), trailingBytes);
         const size_t sampleCount = animations.size() < 8 ? animations.size() : 8;
         for (size_t i = 0; i < sampleCount; ++i) WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP inventory [%lu]: animation=%s, nodes=%u, keys=%u.", static_cast<unsigned long>(i), animations[i].name.c_str(), animations[i].nodeCount, animations[i].keyframeCount);
+        PrepareIsolatedIFPCopy(modelName, path);
     } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "IFP preflight: detailed animation inventory is currently enabled only for ANP3; native loading remains blocked.");
     }
