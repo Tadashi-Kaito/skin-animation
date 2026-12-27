@@ -75,12 +75,21 @@ static bool DrawCard(const char* id, const char* title, const char* subtitle,
                                                          : ImVec4(0.27f, 0.46f, 0.53f, 1.0f));
     draw->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 10.0f),
                         ImVec2(p.x + 4.0f, q.y - 10.0f), accentColor, 2.0f);
-    draw->AddText(ImVec2(p.x + 14.0f, p.y + 11.0f), titleColor, title ? title : "");
-    if (subtitle && subtitle[0])
-        draw->AddText(ImVec2(p.x + 14.0f, p.y + 34.0f), subColor, subtitle);
+    // Keep text inside a predictable left column and reserve the right edge for status.
+    const ImVec4 titleClip(p.x + 14.0f, p.y + 7.0f, q.x - 94.0f, p.y + 31.0f);
+    draw->AddText(ImVec2(p.x + 14.0f, p.y + 11.0f), titleColor,
+                  title ? title : "", nullptr, 0.0f, &titleClip);
+    if (subtitle && subtitle[0]) {
+        const ImVec4 subtitleClip(p.x + 14.0f, p.y + 32.0f, q.x - 12.0f, q.y - 5.0f);
+        draw->AddText(ImVec2(p.x + 14.0f, p.y + 36.0f), subColor,
+                      subtitle, nullptr, 0.0f, &subtitleClip);
+    }
     if (status && status[0]) {
         const ImVec2 statusSize = ImGui::CalcTextSize(status);
-        draw->AddText(ImVec2(q.x - statusSize.x - 12.0f, p.y + 12.0f), accentColor, status);
+        const ImVec4 statusClip(q.x - statusSize.x - 13.0f, p.y + 7.0f,
+                                q.x - 8.0f, p.y + 29.0f);
+        draw->AddText(ImVec2(q.x - statusSize.x - 12.0f, p.y + 12.0f),
+                      accentColor, status, nullptr, 0.0f, &statusClip);
     }
 
     ImGui::PopStyleVar();
@@ -144,29 +153,23 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                 "No IFP files detected yet. Keep original files in Animations; Prepared is used for processed files.",
                 "Belum ada file IFP yang terdeteksi. Simpan file asli di Animations; Prepared digunakan untuk file yang sudah diproses."));
         } else {
-            const float gap = 8.0f;
-            const float cardWidth = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
             int shown = 0;
-            if (ImGui::BeginTable("##SkinCards", 2,
-                                  ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
-                for (const std::string& file : state.detectedIfpFiles) {
-                    const std::string stem = SkinStem(file);
-                    if (!ContainsIgnoreCase(stem, search) &&
-                        !ContainsIgnoreCase(file, search)) continue;
+            for (const std::string& file : state.detectedIfpFiles) {
+                const std::string stem = SkinStem(file);
+                if (!ContainsIgnoreCase(stem, search) &&
+                    !ContainsIgnoreCase(file, search)) continue;
 
-                    ImGui::TableNextColumn();
-                    const bool selectedCard = state.selectedSkin == stem;
-                    const std::string cardId = file + "#" + std::to_string(shown);
-                    const char* subtitle = T("Custom animation profile", "Profil animasi kustom");
-                    if (DrawCard(cardId.c_str(), stem.c_str(), subtitle,
-                                 T("IFP READY", "TERSEDIA"), selectedCard,
-                                 ImVec2(cardWidth, 76.0f))) {
-                        state.selectedSkin = stem;
-                        if (callbacks.onSkinSelected) callbacks.onSkinSelected(stem);
-                    }
-                    ++shown;
+                const bool selectedCard = state.selectedSkin == stem;
+                const std::string cardId = file + "#" + std::to_string(shown);
+                const char* subtitle = T("Custom animation profile", "Profil animasi kustom");
+                if (DrawCard(cardId.c_str(), stem.c_str(), subtitle,
+                             T("IFP READY", "TERSEDIA"), selectedCard,
+                             ImVec2(-1.0f, 72.0f))) {
+                    state.selectedSkin = stem;
+                    if (callbacks.onSkinSelected) callbacks.onSkinSelected(stem);
                 }
-                ImGui::EndTable();
+                ImGui::Spacing();
+                ++shown;
             }
             if (shown == 0)
                 ImGui::TextDisabled("%s", T("No matching profile. Try another ID or name.",
@@ -202,24 +205,17 @@ static void DrawModules(SkinAnimMenuState& state,
 
     ImGui::Spacing();
     ImGui::TextDisabled("%s", T("ANIMATION TYPES", "JENIS ANIMASI"));
-    const float gap = 8.0f;
-    const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
-    if (ImGui::BeginTable("##AnimationTypeCards", 2,
-                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
-        ImGui::TableNextColumn();
-        DrawToggleCard("walk", "WALK", T("Walking animation", "Animasi berjalan"),
-                       state.redirectWalk, width, callbacks);
-        ImGui::TableNextColumn();
-        DrawToggleCard("run", "RUN", T("Running animation", "Animasi berlari"),
-                       state.redirectRun, width, callbacks);
-        ImGui::TableNextColumn();
-        DrawToggleCard("sprint", "SPRINT", T("Fast running animation", "Animasi berlari cepat"),
-                       state.redirectSprint, width, callbacks);
-        ImGui::TableNextColumn();
-        DrawToggleCard("idle", "IDLE", T("Standing / idle animation", "Animasi diam"),
-                       state.redirectIdle, width, callbacks);
-        ImGui::EndTable();
-    }
+    DrawToggleCard("walk", "WALK", T("Walking animation", "Animasi berjalan"),
+                   state.redirectWalk, ImGui::GetContentRegionAvail().x, callbacks);
+    ImGui::Spacing();
+    DrawToggleCard("run", "RUN", T("Running animation", "Animasi berlari"),
+                   state.redirectRun, ImGui::GetContentRegionAvail().x, callbacks);
+    ImGui::Spacing();
+    DrawToggleCard("sprint", "SPRINT", T("Fast running animation", "Animasi berlari cepat"),
+                   state.redirectSprint, ImGui::GetContentRegionAvail().x, callbacks);
+    ImGui::Spacing();
+    DrawToggleCard("idle", "IDLE", T("Standing / idle animation", "Animasi diam"),
+                   state.redirectIdle, ImGui::GetContentRegionAvail().x, callbacks);
 
     ImGui::Spacing();
     ImGui::TextDisabled("%s", T("LIVE PLAYER STATUS", "STATUS KARAKTER"));
@@ -248,20 +244,15 @@ static void DrawCache(SkinAnimMenuState& state) {
     DrawPageHeading(T("Animation files", "File animasi"),
                     T("Overview of files detected by the plugin", "Ringkasan file yang terdeteksi plugin"));
 
-    const float gap = 8.0f;
-    const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
-    if (ImGui::BeginTable("##CacheStats", 2,
-                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
-        ImGui::TableNextColumn();
-        const std::string count = std::to_string(state.cacheFileCount);
-        DrawCard("cache-count", T("PREPARED FILES", "FILE PREPARED"),
-                 count.c_str(), nullptr, false, ImVec2(width, 76.0f));
-        ImGui::TableNextColumn();
-        const std::string bytes = FormatBytes(state.cacheTotalBytes);
-        DrawCard("cache-size", T("CACHE SIZE", "UKURAN CACHE"),
-                 bytes.c_str(), nullptr, false, ImVec2(width, 76.0f));
-        ImGui::EndTable();
-    }
+    const std::string count = std::to_string(state.cacheFileCount);
+    DrawCard("cache-count", T("PREPARED FILES", "FILE PREPARED"),
+             count.c_str(), T("Processed animation files", "File animasi hasil proses"),
+             false, ImVec2(-1.0f, 68.0f));
+    ImGui::Spacing();
+    const std::string bytes = FormatBytes(state.cacheTotalBytes);
+    DrawCard("cache-size", T("CACHE SIZE", "UKURAN CACHE"),
+             bytes.c_str(), T("Total processed file size", "Total ukuran file hasil proses"),
+             false, ImVec2(-1.0f, 68.0f));
 
     ImGui::Spacing();
     ImGui::TextDisabled(T("%zu DETECTED IFP PROFILES", "%zu PROFIL IFP TERDETEKSI"),
@@ -299,25 +290,18 @@ static void DrawSettings(SkinAnimMenuState& state,
                     T("Configure the menu and file handling", "Atur tampilan menu dan pengelolaan file"));
 
     ImGui::TextDisabled("%s", T("INTERFACE LANGUAGE", "BAHASA ANTARMUKA"));
-    const float gap = 8.0f;
-    const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
-    if (ImGui::BeginTable("##LanguageCards", 2,
-                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
-        ImGui::TableNextColumn();
-        if (DrawCard("lang-en", "ENGLISH", T("Interface language", "Bahasa antarmuka"),
-                     g_language == 0 ? T("SELECTED", "DIPILIH") : "",
-                     g_language == 0, ImVec2(width, 72.0f))) {
-            g_language = 0;
-            if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
-        }
-        ImGui::TableNextColumn();
-        if (DrawCard("lang-id", "INDONESIA", T("Bahasa Indonesia", "Bahasa Indonesia"),
-                     g_language == 1 ? T("SELECTED", "DIPILIH") : "",
-                     g_language == 1, ImVec2(width, 72.0f))) {
-            g_language = 1;
-            if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
-        }
-        ImGui::EndTable();
+    if (DrawCard("lang-en", "ENGLISH", T("Interface language", "Bahasa antarmuka"),
+                 g_language == 0 ? T("SELECTED", "DIPILIH") : "",
+                 g_language == 0, ImVec2(-1.0f, 68.0f))) {
+        g_language = 0;
+        if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
+    }
+    ImGui::Spacing();
+    if (DrawCard("lang-id", "INDONESIA", T("Bahasa Indonesia", "Bahasa Indonesia"),
+                 g_language == 1 ? T("SELECTED", "DIPILIH") : "",
+                 g_language == 1, ImVec2(-1.0f, 68.0f))) {
+        g_language = 1;
+        if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
     }
 
     ImGui::Spacing();
@@ -394,10 +378,10 @@ void ApplyMaterialFlatTheme(float uiScale) {
     s.WindowBorderSize = 1.0f;
     s.ChildBorderSize = 1.0f;
     s.FrameBorderSize = 0.0f;
-    s.WindowPadding = ImVec2(16.0f, 14.0f);
-    s.FramePadding = ImVec2(12.0f, 10.0f);
-    s.ItemSpacing = ImVec2(9.0f, 10.0f);
-    s.ItemInnerSpacing = ImVec2(8.0f, 7.0f);
+    s.WindowPadding = ImVec2(18.0f, 16.0f);
+    s.FramePadding = ImVec2(13.0f, 11.0f);
+    s.ItemSpacing = ImVec2(10.0f, 12.0f);
+    s.ItemInnerSpacing = ImVec2(9.0f, 8.0f);
     s.ScrollbarSize = 8.0f;
 
     ImVec4* c = s.Colors;
@@ -543,7 +527,7 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::Separator();
             ImGui::Spacing();
             const float saveWidth = 106.0f;
-            ImGui::TextDisabled("%s", T("SETTINGS ARE SAVED", "PENGATURAN TERSIMPAN"));
+            ImGui::TextDisabled("%s", T("CHANGES APPLY IMMEDIATELY", "PERUBAHAN LANGSUNG DITERAPKAN"));
             ImGui::SameLine();
             ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
                 ImGui::GetWindowContentRegionMax().x - saveWidth));
