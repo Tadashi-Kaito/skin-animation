@@ -232,6 +232,10 @@ static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
 }
 } // namespace
 
+void SetInterfaceLanguage(int language) {
+    g_language = std::clamp(language, 0, 1);
+}
+
 void ApplyMaterialFlatTheme(float uiScale) {
     const float scale = std::clamp(uiScale, 0.85f, 1.20f);
     ImGuiStyle& style = ImGui::GetStyle();
@@ -337,8 +341,14 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
                 ImGui::TextUnformatted(T("Settings", "Pengaturan"));
                 ImGui::Separator();
                 ImGui::TextDisabled("%s", T("Interface language", "Bahasa antarmuka"));
-                if (ImGui::Selectable("English", g_language == 0)) g_language = 0;
-                if (ImGui::Selectable("Bahasa Indonesia", g_language == 1)) g_language = 1;
+                if (ImGui::Selectable("English", g_language == 0)) {
+                    g_language = 0;
+                    if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
+                }
+                if (ImGui::Selectable("Bahasa Indonesia", g_language == 1)) {
+                    g_language = 1;
+                    if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
+                }
                 ImGui::EndPopup();
             }
 
