@@ -56,165 +56,24 @@ static void SectionLabel(const char* label, const char* detail = nullptr) {
     }
 }
 
-static void DrawPoolMeter(const char* label, int used, int limit) {
-    const float safeLimit = static_cast<float>(std::max(1, limit));
-    const float ratio = std::clamp(static_cast<float>(std::max(0, used)) / safeLimit, 0.0f, 1.0f);
-    char overlay[96];
-    std::snprintf(overlay, sizeof(overlay), "%d / %d", used, limit);
-    ImGui::TextUnformatted(label);
-    ImGui::ProgressBar(ratio, ImVec2(-1.0f, 13.0f), overlay);
-}
-
-static void DrawModules(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
-    SectionLabel(T("ANIMATION SYSTEM", "SISTEM ANIMASI"), state.customActive ? T("ACTIVE", "AKTIF") : T("STANDBY", "SIAGA"));
-    bool changed = ImGui::Checkbox(T("Enable skin animation", "Aktifkan animasi skin"), &state.masterEnabled);
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", state.customActive ? T("ACTIVE", "AKTIF") : T("WAITING", "MENUNGGU"));
-    if (changed) NotifySettingsChanged(callbacks);
-
-    ImGui::Spacing();
-    SectionLabel(T("LOCOMOTION CHANNELS", "JENIS GERAKAN"));
-    changed = false;
-    if (ImGui::BeginTable("##SkinAnimChannels", 2, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Walk", &state.redirectWalk);
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Run", &state.redirectRun);
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Sprint", &state.redirectSprint);
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Idle", &state.redirectIdle);
-        ImGui::EndTable();
-    }
-    if (changed) NotifySettingsChanged(callbacks);
-
-    ImGui::Spacing();
-    SectionLabel(T("DETECTED PLAYER", "KARAKTER TERDETEKSI"));
-    ImGui::Separator();
-    ImGui::Text(T("Model       %s", "Model       %s"), state.activeModelName.empty() ? "none" : state.activeModelName.c_str());
-    ImGui::Text(T("Model ID    %d", "ID Model    %d"), state.activeModelIndex);
-    ImGui::Text(T("IFP block   %s", "Blok IFP    %s"), state.activePrivateBlock.empty() ? "vanilla" : state.activePrivateBlock.c_str());
-    ImGui::Text(T("Mapped      %u animations", "Terpetakan  %u animasi"), state.activeMappedAnims);
-    if (!state.lastStatusMessage.empty()) {
-        ImGui::Spacing();
-        ImGui::TextWrapped("%s", state.lastStatusMessage.c_str());
-    }
-}
-
-static void DrawCache(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
-    bool changed = ImGui::Checkbox(T("Delete Prepared files after successful load", "Hapus file Prepared setelah berhasil dimuat"),
-                                   &state.autoDeletePreparedAfterLoad);
-    if (changed) NotifySettingsChanged(callbacks);
-
-    ImGui::Spacing();
-    SectionLabel(T("PREPARED CACHE", "CACHE PREPARED"));
-    const std::string total = FormatBytes(state.cacheTotalBytes);
-    ImGui::Text(T("Files: %u     Size: %s", "File: %u     Ukuran: %s"), state.cacheFileCount, total.c_str());
-
-    ImGui::Spacing();
-    if (ImGui::Button(T("Rescan IFP folder", "Pindai ulang folder IFP"), ImVec2(-1.0f, 38.0f))) {
-        if (callbacks.onRescanIfps) callbacks.onRescanIfps();
-    }
-    if (ImGui::Button(T("Clear Prepared cache", "Bersihkan cache Prepared"), ImVec2(-1.0f, 38.0f))) {
-        if (callbacks.onClearCache) callbacks.onClearCache();
-    }
-
-    ImGui::Spacing();
-    SectionLabel(T("ANIMATION FILES", "FILE ANIMASI"));
-    ImGui::SameLine();
-    ImGui::TextDisabled(T("%zu found", "%zu ditemukan"), state.detectedIfpFiles.size());
-    ImGui::BeginChild("##SkinAnimFileList", ImVec2(0.0f, 0.0f), true);
-    if (state.detectedIfpFiles.empty()) {
-        ImGui::TextDisabled("%s", T("No IFP files found in Animations.", "Tidak ada file IFP di folder Animations."));
-    } else {
-        for (const std::string& file : state.detectedIfpFiles)
-            ImGui::BulletText("%s", file.c_str());
-    }
-    ImGui::EndChild();
-}
-
-static void DrawDiagnostics(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
-    bool changed = ImGui::Checkbox(T("Verbose logging", "Log detail"), &state.verboseLogging);
-    if (changed) NotifySettingsChanged(callbacks);
-
-    ImGui::Spacing();
-    SectionLabel(T("ANIMATION MEMORY", "MEMORI ANIMASI"));
-    ImGui::Separator();
-    DrawPoolMeter("Animation blocks", state.poolBlocksUsed, state.poolBlocksLimit);
-    DrawPoolMeter("Animation entries", state.poolAnimsUsed, state.poolAnimsLimit);
-
-    ImGui::Spacing();
-    SectionLabel(T("LAST ANIMATION REDIRECT", "PENGALIHAN ANIMASI TERAKHIR"));
-    ImGui::Separator();
-    ImGui::Text(T("Group: %d    Animation ID: %d", "Grup: %d    ID Animasi: %d"),
-                state.lastRedirectGroup, state.lastRedirectAnimId);
-    ImGui::Text(T("Flags: 0x%X    Template: %s", "Flags: 0x%X    Templat: %s"),
-                static_cast<unsigned>(state.lastRedirectFlags),
-                state.lastRedirectTplOk ? "OK" : "not available");
-    ImGui::Text(T("Loaded refs: %u", "Referensi dimuat: %u"), static_cast<unsigned>(state.probeRefs));
-
-    ImGui::Spacing();
-    if (ImGui::Button(T("Reload animation data", "Muat ulang data animasi"), ImVec2(-1.0f, 38.0f))) {
-        if (callbacks.onForceReload) callbacks.onForceReload();
-    }
-    if (ImGui::Button(T("Clear plugin log", "Hapus log plugin"), ImVec2(-1.0f, 38.0f))) {
-        if (callbacks.onClearLog) callbacks.onClearLog();
-    }
-    if (!state.lastStatusMessage.empty()) {
-        ImGui::Spacing();
-        ImGui::TextWrapped(T("Last status: %s", "Status terakhir: %s"), state.lastStatusMessage.c_str());
-    }
-}
-
-static void DrawRunnerGlyph(ImDrawList* draw, const ImVec2& center, float radius, ImU32 color) {
-    // Font-independent running-person glyph: head, torso, arms and legs.
-    const float k = radius / 18.0f;
-    const ImVec2 head(center.x + 4.0f*k, center.y - 11.0f*k);
-    draw->AddCircleFilled(head, 3.0f*k, color, 12);
-    const ImVec2 shoulder(center.x + 1.0f*k, center.y - 5.0f*k);
-    const ImVec2 hip(center.x - 2.0f*k, center.y + 3.0f*k);
-    draw->AddLine(shoulder, hip, color, 3.0f*k);
-    draw->AddLine(ImVec2(center.x, center.y - 3.0f*k),
-                  ImVec2(center.x + 10.0f*k, center.y - 7.0f*k), color, 2.7f*k);
-    draw->AddLine(ImVec2(center.x - 1.0f*k, center.y - 2.0f*k),
-                  ImVec2(center.x - 9.0f*k, center.y - 7.0f*k), color, 2.7f*k);
-    draw->AddLine(hip, ImVec2(center.x + 8.0f*k, center.y + 10.0f*k), color, 3.0f*k);
-    draw->AddLine(hip, ImVec2(center.x - 10.0f*k, center.y + 9.0f*k), color, 3.0f*k);
-    draw->AddLine(ImVec2(center.x + 8.0f*k, center.y + 10.0f*k),
-                  ImVec2(center.x + 13.0f*k, center.y + 10.0f*k), color, 2.5f*k);
-    draw->AddLine(ImVec2(center.x - 10.0f*k, center.y + 9.0f*k),
-                  ImVec2(center.x - 14.0f*k, center.y + 12.0f*k), color, 2.5f*k);
-}
-
 static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-    const float size = 54.0f * scale;
-
-    state.toggleBtnX = std::clamp(state.toggleBtnX, 4.0f, std::max(4.0f, display.x - size - 4.0f));
-    state.toggleBtnY = std::clamp(state.toggleBtnY, 4.0f, std::max(4.0f, display.y - size - 4.0f));
-
+    const ImVec2 size(68.0f * scale, 38.0f * scale);
+    state.toggleBtnX = std::clamp(state.toggleBtnX, 4.0f, std::max(4.0f, display.x - size.x - 4.0f));
+    state.toggleBtnY = std::clamp(state.toggleBtnY, 4.0f, std::max(4.0f, display.y - size.y - 4.0f));
     ImGui::SetNextWindowPos(ImVec2(state.toggleBtnX, state.toggleBtnY), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(size, size), ImGuiCond_Always);
-    const ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoDecoration |
-        ImGuiWindowFlags_NoBackground |
-        ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoNavFocus |
-        ImGuiWindowFlags_NoFocusOnAppearing;
-
+    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     if (ImGui::Begin("##DamzSkinAnimationButton", nullptr, flags)) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.095f, 0.15f, 0.94f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.13f, 0.19f, 0.31f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.095f, 0.15f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.13f, 0.19f, 0.31f, 0.99f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.29f, 0.48f, 1.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, size * 0.5f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f * scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5.0f * scale, 4.0f * scale));
         ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
-        const bool clicked = ImGui::Button("##DamzRunnerIcon", ImVec2(size, size));
-        const ImVec2 min = ImGui::GetItemRectMin();
-        const ImVec2 max = ImGui::GetItemRectMax();
-        const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const ImU32 glyph = ImGui::GetColorU32(ImGuiCol_Text);
-        DrawRunnerGlyph(draw, center, size * 0.40f, glyph);
-
+        const bool clicked = ImGui::Button("Anim", size);
         const bool dragging = ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 5.0f);
         if (dragging) {
             const ImVec2 delta = ImGui::GetIO().MouseDelta;
@@ -223,7 +82,6 @@ static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
         } else if (clicked) {
             state.menuOpen = !state.menuOpen;
         }
-
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(3);
     }
@@ -328,12 +186,18 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 15.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
         if (ImGui::Begin(T("SKIN ANIMATION", "ANIMASI SKIN"), &state.menuOpen, flags)) {
-            // Balanced action row: settings and save stay grouped on the right.
-            const float actionWidth = ImGui::GetFrameHeight() + ImGui::CalcTextSize(T("SAVE", "SIMPAN")).x + 34.0f;
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
-                ImGui::GetWindowWidth() - actionWidth - 28.0f));
-            if (DrawSettingsButton()) ImGui::OpenPopup("##DamzLanguageSettings");
+            const float settingsWidth = ImGui::GetFrameHeight();
+            const float saveWidth = ImGui::CalcTextSize(T("Save", "Simpan")).x + 28.0f;
+            const float navWidth = std::max(0.0f, ImGui::GetContentRegionAvail().x - settingsWidth - saveWidth - 28.0f);
+            const float moduleWidth = std::max(76.0f, navWidth * 0.52f);
+            const float cacheWidth = std::max(66.0f, navWidth - moduleWidth - 6.0f);
+            static int activePage = 0;
+            if (ImGui::Button(T("Modules", "Modul"), ImVec2(moduleWidth, ImGui::GetFrameHeight()))) activePage = 0;
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ImGui::Button("Cache", ImVec2(cacheWidth, ImGui::GetFrameHeight()))) activePage = 1;
             ImGui::SameLine(0.0f, 8.0f);
+            if (DrawSettingsButton()) ImGui::OpenPopup("##DamzLanguageSettings");
+            ImGui::SameLine(0.0f, 6.0f);
             if (ImGui::Button(T("Save", "Simpan"))) {
                 if (callbacks.onSaveConfig) callbacks.onSaveConfig();
             }
@@ -351,7 +215,6 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
                 }
                 ImGui::EndPopup();
             }
-
             ImGui::Spacing();
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.115f, 0.17f, 0.78f));
@@ -371,21 +234,13 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::PopStyleColor();
             ImGui::PopStyleVar();
             ImGui::Spacing();
-            if (ImGui::BeginTabBar("##DamzSkinAnimTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
-                if (ImGui::BeginTabItem(T("Modules", "Modul"))) {
-                    DrawModules(state, callbacks);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Cache")) {
-                    DrawCache(state, callbacks);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem(T("Diagnostics", "Diagnostik"))) {
-                    DrawDiagnostics(state, callbacks);
-                    ImGui::EndTabItem();
-                }
-                ImGui::EndTabBar();
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+            if (ImGui::BeginChild("##SkinAnimPageContent", ImVec2(0.0f, 0.0f), false)) {
+                if (activePage == 0) DrawModules(state, callbacks);
+                else DrawCache(state, callbacks);
             }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
         }
         ImGui::End();
         ImGui::PopStyleVar(2);
