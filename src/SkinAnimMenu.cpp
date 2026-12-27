@@ -2,35 +2,18 @@
 
 #include "imgui.h"
 #include <algorithm>
-#include <cstdio>
-#include <cmath>
-#include <string>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <string>
 
 namespace damz::ui {
 namespace {
 
 static int g_language = 0; // 0 = English, 1 = Bahasa Indonesia
+
 static const char* T(const char* english, const char* indonesian) {
     return g_language == 1 ? indonesian : english;
-}
-
-static bool DrawSettingsButton() {
-    const float s = ImGui::GetFrameHeight();
-    const bool clicked = ImGui::Button("##DamzSettings", ImVec2(s, s));
-    const ImVec2 p = ImGui::GetItemRectMin();
-    const ImVec2 center(p.x + s * 0.5f, p.y + s * 0.5f);
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
-    draw->AddCircle(center, s * 0.22f, col, 8, 1.8f);
-    draw->AddCircleFilled(center, s * 0.075f, col, 8);
-    for (int i = 0; i < 8; ++i) {
-        const float a = 0.785398163f * i;
-        const ImVec2 a0(center.x + std::cos(a) * s * 0.25f, center.y + std::sin(a) * s * 0.25f);
-        const ImVec2 a1(center.x + std::cos(a) * s * 0.34f, center.y + std::sin(a) * s * 0.34f);
-        draw->AddLine(a0, a1, col, 2.0f);
-    }
-    return clicked;
 }
 
 static std::string FormatBytes(uint64_t bytes) {
@@ -50,15 +33,6 @@ static void NotifySettingsChanged(const SkinAnimMenuCallbacks& callbacks) {
     if (callbacks.onSettingsChanged) callbacks.onSettingsChanged();
 }
 
-static void SectionLabel(const char* label, const char* detail = nullptr) {
-    ImGui::TextUnformatted(label);
-    if (detail && detail[0]) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", detail);
-    }
-}
-
-
 static std::string SkinStem(const std::string& path) {
     const size_t slash = path.find_last_of("/\\");
     const size_t begin = slash == std::string::npos ? 0 : slash + 1;
@@ -70,120 +44,300 @@ static bool ContainsIgnoreCase(const std::string& value, const char* query) {
     if (!query || !query[0]) return true;
     std::string a = value;
     std::string b = query;
-    std::transform(a.begin(), a.end(), a.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    std::transform(b.begin(), b.end(), b.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(a.begin(), a.end(), a.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(b.begin(), b.end(), b.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return a.find(b) != std::string::npos;
 }
 
-static void DrawSkinManager(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
+// Touch-first card button. The complete card is the hit target; text and status
+// are drawn separately so labels never shrink the tappable area.
+static bool DrawCard(const char* id, const char* title, const char* subtitle,
+                     const char* status, bool active, ImVec2 size) {
+    ImGui::PushID(id);
+    const ImVec4 normal = active ? ImVec4(0.075f, 0.30f, 0.28f, 1.0f)
+                                 : ImVec4(0.065f, 0.105f, 0.14f, 0.98f);
+    const ImVec4 hover = active ? ImVec4(0.09f, 0.38f, 0.34f, 1.0f)
+                                : ImVec4(0.095f, 0.17f, 0.21f, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Button, normal);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12f, 0.43f, 0.39f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 13.0f);
+    const bool pressed = ImGui::Button("##card", size);
+    const ImVec2 p = ImGui::GetItemRectMin();
+    const ImVec2 q = ImGui::GetItemRectMax();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+
+    const ImU32 titleColor = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImU32 subColor = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const ImU32 accentColor = ImGui::GetColorU32(active ? ImVec4(0.35f, 0.95f, 0.78f, 1.0f)
+                                                         : ImVec4(0.27f, 0.46f, 0.53f, 1.0f));
+    draw->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 10.0f),
+                        ImVec2(p.x + 4.0f, q.y - 10.0f), accentColor, 2.0f);
+    draw->AddText(ImVec2(p.x + 14.0f, p.y + 11.0f), titleColor, title ? title : "");
+    if (subtitle && subtitle[0])
+        draw->AddText(ImVec2(p.x + 14.0f, p.y + 34.0f), subColor, subtitle);
+    if (status && status[0]) {
+        const ImVec2 statusSize = ImGui::CalcTextSize(status);
+        draw->AddText(ImVec2(q.x - statusSize.x - 12.0f, p.y + 12.0f), accentColor, status);
+    }
+
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+    ImGui::PopID();
+    return pressed;
+}
+
+static void DrawPageHeading(const char* title, const char* detail) {
+    ImGui::TextUnformatted(title);
+    if (detail && detail[0]) ImGui::TextDisabled("%s", detail);
+    ImGui::Spacing();
+}
+
+static void DrawSkinManager(SkinAnimMenuState& state,
+                            const SkinAnimMenuCallbacks& callbacks) {
     static char search[96] = {};
-    SectionLabel(T("SKIN MANAGER", "PENGELOLA SKIN"),
-                 T("Choose an IFP profile", "Pilih profil IFP"));
+    DrawPageHeading(T("Choose a skin profile", "Pilih profil skin"),
+                    T("Search by IFP filename or skin ID", "Cari berdasarkan nama file IFP atau ID skin"));
+
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##SkinSearch", T("Search skin ID or name...", "Cari ID atau nama skin..."),
-                             search, sizeof(search));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13.0f, 12.0f));
+    ImGui::InputTextWithHint("##SkinSearch",
+        T("Type skin ID or IFP name...", "Ketik ID skin atau nama IFP..."),
+        search, sizeof(search));
+    ImGui::PopStyleVar();
     ImGui::Spacing();
 
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 9.0f);
-    if (ImGui::BeginChild("##SkinManagerList", ImVec2(0.0f, 0.0f), true)) {
-        if (state.detectedIfpFiles.empty()) {
-            ImGui::TextDisabled("%s", T("No IFP files detected. Put matching files in Animations or Prepared.",
-                                       "Belum ada file IFP. Letakkan file yang cocok di Animations atau Prepared."));
-        } else {
-            int shown = 0;
-            for (const std::string& file : state.detectedIfpFiles) {
-                const std::string stem = SkinStem(file);
-                if (!ContainsIgnoreCase(stem, search) && !ContainsIgnoreCase(file, search)) continue;
-                ++shown;
-                const bool selected = state.selectedSkin == stem;
-                ImGui::PushID(file.c_str());
-                if (ImGui::Selectable(stem.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick,
-                                      ImVec2(0.0f, 42.0f))) {
-                    state.selectedSkin = stem;
-                    if (callbacks.onSkinSelected) callbacks.onSkinSelected(stem);
-                }
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.62f, 1.0f), "%s",
-                                   T("IFP AVAILABLE", "IFP TERSEDIA"));
-                ImGui::TextDisabled("%s", file.c_str());
-                ImGui::PopID();
-                ImGui::Separator();
-            }
-            if (shown == 0)
-                ImGui::TextDisabled("%s", T("No matching skin profile.", "Profil skin tidak ditemukan."));
-        }
+    const std::string selected = state.selectedSkin.empty()
+        ? T("No profile selected", "Belum ada profil dipilih")
+        : state.selectedSkin;
+    const bool selectedFound = std::any_of(state.detectedIfpFiles.begin(),
+        state.detectedIfpFiles.end(), [&](const std::string& file) {
+            return SkinStem(file) == state.selectedSkin;
+        });
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.16f, 0.17f, 0.92f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 13.0f);
+    if (ImGui::BeginChild("##SelectedProfileCard", ImVec2(0.0f, 72.0f), true,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::TextDisabled("%s", T("SELECTED PROFILE", "PROFIL TERPILIH"));
+        ImGui::SameLine();
+        ImGui::TextColored(selectedFound ? ImVec4(0.34f, 0.94f, 0.72f, 1.0f)
+                                         : ImVec4(0.92f, 0.70f, 0.34f, 1.0f),
+                           "%s", selectedFound ? T("IFP READY", "IFP TERSEDIA")
+                                               : T("NOT IN SCAN", "TIDAK DITEMUKAN"));
+        ImGui::Text("%s", selected.c_str());
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+    ImGui::TextDisabled(T("%zu IFP FILES FOUND", "%zu FILE IFP DITEMUKAN"),
+                        state.detectedIfpFiles.size());
+    ImGui::Spacing();
+
+    if (ImGui::BeginChild("##SkinProfileGrid", ImVec2(0.0f, 0.0f), false)) {
+        if (state.detectedIfpFiles.empty()) {
+            ImGui::TextWrapped("%s", T(
+                "No IFP files detected yet. Keep original files in Animations; Prepared is used for processed files.",
+                "Belum ada file IFP yang terdeteksi. Simpan file asli di Animations; Prepared digunakan untuk file yang sudah diproses."));
+        } else {
+            const float gap = 8.0f;
+            const float cardWidth = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+            int shown = 0;
+            if (ImGui::BeginTable("##SkinCards", 2,
+                                  ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+                for (const std::string& file : state.detectedIfpFiles) {
+                    const std::string stem = SkinStem(file);
+                    if (!ContainsIgnoreCase(stem, search) &&
+                        !ContainsIgnoreCase(file, search)) continue;
+
+                    ImGui::TableNextColumn();
+                    const bool selectedCard = state.selectedSkin == stem;
+                    const std::string cardId = file + "#" + std::to_string(shown);
+                    const char* subtitle = T("Custom animation profile", "Profil animasi kustom");
+                    if (DrawCard(cardId.c_str(), stem.c_str(), subtitle,
+                                 T("IFP READY", "TERSEDIA"), selectedCard,
+                                 ImVec2(cardWidth, 76.0f))) {
+                        state.selectedSkin = stem;
+                        if (callbacks.onSkinSelected) callbacks.onSkinSelected(stem);
+                    }
+                    ++shown;
+                }
+                ImGui::EndTable();
+            }
+            if (shown == 0)
+                ImGui::TextDisabled("%s", T("No matching profile. Try another ID or name.",
+                                           "Profil tidak ditemukan. Coba ID atau nama lain."));
+        }
+    }
+    ImGui::EndChild();
 }
 
-static void DrawModules(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
-    SectionLabel(T("ANIMATION SYSTEM", "SISTEM ANIMASI"), state.customActive ? T("ACTIVE", "AKTIF") : T("STANDBY", "SIAGA"));
-    bool changed = ImGui::Checkbox(T("Enable skin animation", "Aktifkan animasi skin"), &state.masterEnabled);
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", state.customActive ? T("ACTIVE", "AKTIF") : T("WAITING", "MENUNGGU"));
-    if (changed) NotifySettingsChanged(callbacks);
+static void DrawToggleCard(const char* id, const char* title, const char* detail,
+                           bool& value, float width,
+                           const SkinAnimMenuCallbacks& callbacks) {
+    if (DrawCard(id, title, detail,
+                 value ? T("ON", "AKTIF") : T("OFF", "MATI"),
+                 value, ImVec2(width, 76.0f))) {
+        value = !value;
+        NotifySettingsChanged(callbacks);
+    }
+}
+
+static void DrawModules(SkinAnimMenuState& state,
+                        const SkinAnimMenuCallbacks& callbacks) {
+    DrawPageHeading(T("Animation controls", "Kontrol animasi"),
+                    T("Tap a card to enable or disable each feature", "Ketuk kartu untuk mengaktifkan atau menonaktifkan fitur"));
+
+    if (DrawCard("master", T("SKIN ANIMATION SYSTEM", "SISTEM ANIMASI SKIN"),
+                 T("Master switch for all custom animation redirects", "Saklar utama seluruh pengalihan animasi kustom"),
+                 state.masterEnabled ? T("ENABLED", "AKTIF") : T("DISABLED", "NONAKTIF"),
+                 state.masterEnabled, ImVec2(-1.0f, 82.0f))) {
+        state.masterEnabled = !state.masterEnabled;
+        NotifySettingsChanged(callbacks);
+    }
 
     ImGui::Spacing();
-    SectionLabel(T("LOCOMOTION CHANNELS", "JENIS GERAKAN"));
-    changed = false;
-    if (ImGui::BeginTable("##SkinAnimChannels", 2, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Walk", &state.redirectWalk);
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Run", &state.redirectRun);
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Sprint", &state.redirectSprint);
-        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Idle", &state.redirectIdle);
+    ImGui::TextDisabled("%s", T("ANIMATION TYPES", "JENIS ANIMASI"));
+    const float gap = 8.0f;
+    const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+    if (ImGui::BeginTable("##AnimationTypeCards", 2,
+                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+        ImGui::TableNextColumn();
+        DrawToggleCard("walk", "WALK", T("Walking animation", "Animasi berjalan"),
+                       state.redirectWalk, width, callbacks);
+        ImGui::TableNextColumn();
+        DrawToggleCard("run", "RUN", T("Running animation", "Animasi berlari"),
+                       state.redirectRun, width, callbacks);
+        ImGui::TableNextColumn();
+        DrawToggleCard("sprint", "SPRINT", T("Fast running animation", "Animasi berlari cepat"),
+                       state.redirectSprint, width, callbacks);
+        ImGui::TableNextColumn();
+        DrawToggleCard("idle", "IDLE", T("Standing / idle animation", "Animasi diam"),
+                       state.redirectIdle, width, callbacks);
         ImGui::EndTable();
     }
-    if (changed) NotifySettingsChanged(callbacks);
 
     ImGui::Spacing();
-    SectionLabel(T("DETECTED PLAYER", "KARAKTER TERDETEKSI"));
-    ImGui::Separator();
-    ImGui::Text(T("Model       %s", "Model       %s"), state.activeModelName.empty() ? "none" : state.activeModelName.c_str());
-    ImGui::Text(T("Model ID    %d", "ID Model    %d"), state.activeModelIndex);
-    ImGui::Text(T("IFP block   %s", "Blok IFP    %s"), state.activePrivateBlock.empty() ? "vanilla" : state.activePrivateBlock.c_str());
-    ImGui::Text(T("Mapped      %u animations", "Terpetakan  %u animasi"), state.activeMappedAnims);
+    ImGui::TextDisabled("%s", T("LIVE PLAYER STATUS", "STATUS KARAKTER"));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.09f, 0.12f, 0.92f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
+    if (ImGui::BeginChild("##LivePlayerInfo", ImVec2(0.0f, 104.0f), true)) {
+        ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
+        ImGui::TextDisabled(T("Model ID: %d", "ID Model: %d"), state.activeModelIndex);
+        ImGui::TextDisabled(T("Active IFP block: %s",
+                              "Blok IFP aktif: %s"),
+                            state.activePrivateBlock.empty() ? "vanilla" : state.activePrivateBlock.c_str());
+        ImGui::TextDisabled(T("%u mapped animations", "%u animasi terpetakan"),
+                            state.activeMappedAnims);
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
     if (!state.lastStatusMessage.empty()) {
         ImGui::Spacing();
         ImGui::TextWrapped("%s", state.lastStatusMessage.c_str());
     }
 }
 
-static void DrawCache(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
-    bool changed = ImGui::Checkbox(T("Delete Prepared files after successful load", "Hapus file Prepared setelah berhasil dimuat"),
-                                   &state.autoDeletePreparedAfterLoad);
-    if (changed) NotifySettingsChanged(callbacks);
+static void DrawCache(SkinAnimMenuState& state) {
+    DrawPageHeading(T("Animation files", "File animasi"),
+                    T("Overview of files detected by the plugin", "Ringkasan file yang terdeteksi plugin"));
 
-    ImGui::Spacing();
-    SectionLabel(T("PREPARED CACHE", "CACHE PREPARED"));
-    const std::string total = FormatBytes(state.cacheTotalBytes);
-    ImGui::Text(T("Files: %u     Size: %s", "File: %u     Ukuran: %s"), state.cacheFileCount, total.c_str());
-
-    ImGui::Spacing();
-    if (ImGui::Button(T("Rescan IFP folder", "Pindai ulang folder IFP"), ImVec2(-1.0f, 38.0f))) {
-        if (callbacks.onRescanIfps) callbacks.onRescanIfps();
+    const float gap = 8.0f;
+    const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+    if (ImGui::BeginTable("##CacheStats", 2,
+                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+        ImGui::TableNextColumn();
+        const std::string count = std::to_string(state.cacheFileCount);
+        DrawCard("cache-count", T("PREPARED FILES", "FILE PREPARED"),
+                 count.c_str(), nullptr, false, ImVec2(width, 76.0f));
+        ImGui::TableNextColumn();
+        const std::string bytes = FormatBytes(state.cacheTotalBytes);
+        DrawCard("cache-size", T("CACHE SIZE", "UKURAN CACHE"),
+                 bytes.c_str(), nullptr, false, ImVec2(width, 76.0f));
+        ImGui::EndTable();
     }
-    if (ImGui::Button(T("Clear Prepared cache", "Bersihkan cache Prepared"), ImVec2(-1.0f, 38.0f))) {
-        if (callbacks.onClearCache) callbacks.onClearCache();
-    }
 
     ImGui::Spacing();
-    SectionLabel(T("ANIMATION FILES", "FILE ANIMASI"));
-    ImGui::SameLine();
-    ImGui::TextDisabled(T("%zu found", "%zu ditemukan"), state.detectedIfpFiles.size());
-    ImGui::BeginChild("##SkinAnimFileList", ImVec2(0.0f, 0.0f), true);
-    if (state.detectedIfpFiles.empty()) {
-        ImGui::TextDisabled("%s", T("No IFP files found in Animations.", "Tidak ada file IFP di folder Animations."));
-    } else {
-        for (const std::string& file : state.detectedIfpFiles)
-            ImGui::BulletText("%s", file.c_str());
+    ImGui::TextDisabled(T("%zu DETECTED IFP PROFILES", "%zu PROFIL IFP TERDETEKSI"),
+                        state.detectedIfpFiles.size());
+    ImGui::Spacing();
+
+    if (ImGui::BeginChild("##CacheFileList", ImVec2(0.0f, 0.0f), false)) {
+        if (state.detectedIfpFiles.empty()) {
+            ImGui::TextDisabled("%s", T("No IFP files found.", "Tidak ada file IFP ditemukan."));
+        } else {
+            for (size_t i = 0; i < state.detectedIfpFiles.size(); ++i) {
+                const std::string stem = SkinStem(state.detectedIfpFiles[i]);
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.10f, 0.13f, 0.86f));
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 9.0f);
+                if (ImGui::BeginChild("##FileRow", ImVec2(0.0f, 52.0f), true,
+                                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                    ImGui::Text("%s", stem.c_str());
+                    ImGui::TextDisabled("%s", state.detectedIfpFiles[i].c_str());
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
+                ImGui::PopID();
+                ImGui::Spacing();
+            }
+        }
     }
     ImGui::EndChild();
 }
 
+static void DrawSettings(SkinAnimMenuState& state,
+                         const SkinAnimMenuCallbacks& callbacks) {
+    DrawPageHeading(T("Preferences", "Pengaturan"),
+                    T("Configure the menu and file handling", "Atur tampilan menu dan pengelolaan file"));
+
+    ImGui::TextDisabled("%s", T("INTERFACE LANGUAGE", "BAHASA ANTARMUKA"));
+    const float gap = 8.0f;
+    const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+    if (ImGui::BeginTable("##LanguageCards", 2,
+                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+        ImGui::TableNextColumn();
+        if (DrawCard("lang-en", "ENGLISH", T("Interface language", "Bahasa antarmuka"),
+                     g_language == 0 ? T("SELECTED", "DIPILIH") : "",
+                     g_language == 0, ImVec2(width, 72.0f))) {
+            g_language = 0;
+            if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
+        }
+        ImGui::TableNextColumn();
+        if (DrawCard("lang-id", "INDONESIA", T("Bahasa Indonesia", "Bahasa Indonesia"),
+                     g_language == 1 ? T("SELECTED", "DIPILIH") : "",
+                     g_language == 1, ImVec2(width, 72.0f))) {
+            g_language = 1;
+            if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
+        }
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", T("FILE MANAGEMENT", "PENGELOLAAN FILE"));
+    DrawToggleCard("autodelete",
+        T("CLEAN PREPARED AFTER LOAD", "BERSIHKAN PREPARED SETELAH DIMUAT"),
+        T("Remove processed files only after a successful read",
+          "Hapus file hasil proses hanya setelah berhasil dibaca"),
+        state.autoDeletePreparedAfterLoad,
+        ImGui::GetContentRegionAvail().x, callbacks);
+
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", T(
+        "Original IFP files stay in Animations. Prepared is reserved for processed copies.",
+        "File IFP asli tetap berada di Animations. Folder Prepared khusus untuk salinan hasil proses."));
+}
+
 static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-    const ImVec2 size(68.0f * scale, 38.0f * scale);
+    const ImVec2 size(72.0f * scale, 42.0f * scale);
     state.toggleBtnX = std::clamp(state.toggleBtnX, 4.0f, std::max(4.0f, display.x - size.x - 4.0f));
     state.toggleBtnY = std::clamp(state.toggleBtnY, 4.0f, std::max(4.0f, display.y - size.y - 4.0f));
     ImGui::SetNextWindowPos(ImVec2(state.toggleBtnX, state.toggleBtnY), ImGuiCond_Always);
@@ -213,6 +367,7 @@ static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
     ImGui::End();
     ImGui::PopStyleVar();
 }
+
 } // namespace
 
 void SetInterfaceLanguage(int language) {
@@ -232,24 +387,24 @@ void ApplyMaterialFlatTheme(float uiScale) {
     s.Alpha = 1.0f;
     s.WindowRounding = 18.0f;
     s.ChildRounding = 14.0f;
-    s.FrameRounding = 10.0f;
-    s.PopupRounding = 12.0f;
-    s.ScrollbarRounding = 8.0f;
-    s.GrabRounding = 8.0f;
+    s.FrameRounding = 12.0f;
+    s.PopupRounding = 13.0f;
+    s.ScrollbarRounding = 9.0f;
+    s.GrabRounding = 9.0f;
     s.WindowBorderSize = 1.0f;
     s.ChildBorderSize = 1.0f;
-    s.FrameBorderSize = 1.0f;
+    s.FrameBorderSize = 0.0f;
     s.WindowPadding = ImVec2(16.0f, 14.0f);
-    s.FramePadding = ImVec2(11.0f, 8.0f);
-    s.ItemSpacing = ImVec2(9.0f, 9.0f);
-    s.ItemInnerSpacing = ImVec2(7.0f, 6.0f);
-    s.ScrollbarSize = 7.0f;
+    s.FramePadding = ImVec2(12.0f, 10.0f);
+    s.ItemSpacing = ImVec2(9.0f, 10.0f);
+    s.ItemInnerSpacing = ImVec2(8.0f, 7.0f);
+    s.ScrollbarSize = 8.0f;
 
     ImVec4* c = s.Colors;
-    c[ImGuiCol_Text]                 = ImVec4(0.91f, 0.95f, 0.98f, 1.00f);
-    c[ImGuiCol_TextDisabled]         = ImVec4(0.48f, 0.57f, 0.66f, 1.00f);
-    c[ImGuiCol_WindowBg]             = ImVec4(0.025f, 0.045f, 0.070f, 0.96f);
-    c[ImGuiCol_ChildBg]              = ImVec4(0.055f, 0.085f, 0.120f, 0.72f);
+    c[ImGuiCol_Text]                 = ImVec4(0.92f, 0.96f, 0.98f, 1.00f);
+    c[ImGuiCol_TextDisabled]         = ImVec4(0.53f, 0.63f, 0.69f, 1.00f);
+    c[ImGuiCol_WindowBg]             = ImVec4(0.025f, 0.045f, 0.070f, 0.97f);
+    c[ImGuiCol_ChildBg]              = ImVec4(0.055f, 0.085f, 0.120f, 0.78f);
     c[ImGuiCol_PopupBg]              = ImVec4(0.035f, 0.060f, 0.090f, 0.98f);
     c[ImGuiCol_Border]               = ImVec4(0.25f, 0.48f, 0.58f, 0.25f);
     c[ImGuiCol_BorderShadow]         = ImVec4(0, 0, 0, 0);
@@ -279,21 +434,6 @@ void ApplyMaterialFlatTheme(float uiScale) {
     c[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.25f, 0.72f, 0.67f, 1.00f);
 }
 
-static void DrawNavItem(const char* label, int page, int& activePage, float width) {
-    const bool active = activePage == page;
-    if (active) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.39f, 0.36f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.12f, 0.45f, 0.41f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 1.0f, 0.97f, 1.0f));
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.105f, 0.14f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.09f, 0.20f, 0.23f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.62f, 0.72f, 0.78f, 1.0f));
-    }
-    if (ImGui::Button(label, ImVec2(width, 38.0f))) activePage = page;
-    ImGui::PopStyleColor(3);
-}
-
 void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
     const float scale = std::clamp(state.uiScale, 0.85f, 1.20f);
     const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -304,113 +444,115 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
         ImGui::GetIO().AddMouseButtonEvent(0, false);
         state.toggleBtnX = 16.0f;
         state.toggleBtnY = std::clamp(display.y * 0.55f, 16.0f,
-                                      std::max(16.0f, display.y - 68.0f * scale));
+                                      std::max(16.0f, display.y - 72.0f * scale));
     }
     previousDisplay = display;
 
     if (state.menuOpen) {
-        const float width = std::max(270.0f, std::min(display.x * 0.91f, 570.0f * scale));
-        const float height = std::max(250.0f, std::min(display.y * 0.84f, 610.0f * scale));
-        ImGui::SetNextWindowPos(ImVec2((display.x - width) * 0.5f, (display.y - height) * 0.5f), ImGuiCond_Always);
+        const float width = std::max(280.0f, std::min(display.x * 0.93f, 620.0f * scale));
+        const float height = std::max(280.0f, std::min(display.y * 0.88f, 700.0f * scale));
+        ImGui::SetNextWindowPos(ImVec2((display.x - width) * 0.5f,
+                                       (display.y - height) * 0.5f), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
-        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                                       ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar;
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoTitleBar;
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 13.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.62f, 0.62f, 0.40f));
         if (ImGui::Begin("##DamzSkinAnimationPanel", &state.menuOpen, flags)) {
             static int activePage = 0;
-            const float avail = ImGui::GetContentRegionAvail().x;
+            const float contentWidth = ImGui::GetContentRegionAvail().x;
 
-            // Header: compact brandless title area with a clear state indicator.
             ImGui::TextColored(ImVec4(0.35f, 0.91f, 0.79f, 1.0f), "%s",
                                T("SKIN ANIMATION", "ANIMASI SKIN"));
             ImGui::SameLine();
-            ImGui::TextDisabled(" / %s", T("MANAGER", "PENGELOLA"));
-            ImGui::SameLine(avail - 27.0f);
+            ImGui::TextDisabled("/ %s", T("MANAGER", "PENGELOLA"));
+            ImGui::SameLine(contentWidth - 25.0f);
             if (ImGui::SmallButton("X")) state.menuOpen = false;
-            ImGui::TextDisabled("%s", T("Manage per-skin animation profiles", "Kelola profil animasi setiap skin"));
-            ImGui::Spacing();
+            ImGui::TextDisabled("%s", T("Touch-friendly profile control center",
+                                        "Pusat kontrol profil yang ramah sentuhan"));
 
-            // Current player card.
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.15f, 0.17f, 0.90f));
-            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
-            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 67.0f), true,
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.15f, 0.17f, 0.92f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 13.0f);
+            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 70.0f), true,
                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
                 ImGui::TextDisabled("%s", T("CURRENT PLAYER", "KARAKTER SAAT INI"));
                 ImGui::SameLine();
                 ImGui::TextColored(state.customActive ? ImVec4(0.30f, 0.91f, 0.68f, 1.0f)
                                                        : ImVec4(0.91f, 0.69f, 0.34f, 1.0f),
-                                   "%s", state.customActive ? T("● ACTIVE", "● AKTIF") : T("● STANDBY", "● SIAGA"));
+                                   "%s", state.customActive ? T("ACTIVE", "AKTIF")
+                                                           : T("STANDBY", "SIAGA"));
                 ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
                 ImGui::SameLine();
-                ImGui::TextDisabled("ID %d  |  %u %s", state.activeModelIndex,
-                                    state.activeMappedAnims, T("animations", "animasi"));
+                ImGui::TextDisabled("ID %d  ·  %u %s", state.activeModelIndex,
+                                    state.activeMappedAnims, T("anims", "animasi"));
             }
             ImGui::EndChild();
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
 
             ImGui::Spacing();
-            // Full-width segmented navigation; selected state is visually distinct.
-            const float gap = 6.0f;
-            const float navW = (ImGui::GetContentRegionAvail().x - gap * 2.0f) / 3.0f;
-            DrawNavItem(T("SKINS", "SKIN"), 0, activePage, navW);
-            ImGui::SameLine(0.0f, gap);
-            DrawNavItem(T("MODULES", "MODUL"), 1, activePage, navW);
-            ImGui::SameLine(0.0f, gap);
-            DrawNavItem("CACHE", 2, activePage, navW);
+            // Four large section cards replace the old narrow text tabs.
+            const float navGap = 8.0f;
+            const float navWidth = (ImGui::GetContentRegionAvail().x - navGap) * 0.5f;
+            if (ImGui::BeginTable("##MainNavigation", 2,
+                                  ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+                ImGui::TableNextColumn();
+                if (DrawCard("nav-skins", T("SKIN PROFILES", "PROFIL SKIN"),
+                             T("Search and choose IFP", "Cari dan pilih IFP"),
+                             activePage == 0 ? T("OPEN", "DIBUKA") : "",
+                             activePage == 0, ImVec2(navWidth, 54.0f))) activePage = 0;
+                ImGui::TableNextColumn();
+                if (DrawCard("nav-modules", T("ANIMATIONS", "ANIMASI"),
+                             T("Control movement types", "Atur jenis gerakan"),
+                             activePage == 1 ? T("OPEN", "DIBUKA") : "",
+                             activePage == 1, ImVec2(navWidth, 54.0f))) activePage = 1;
+                ImGui::TableNextColumn();
+                if (DrawCard("nav-cache", "FILE CACHE", T("View detected IFP files", "Lihat file IFP terdeteksi"),
+                             activePage == 2 ? T("OPEN", "DIBUKA") : "",
+                             activePage == 2, ImVec2(navWidth, 54.0f))) activePage = 2;
+                ImGui::TableNextColumn();
+                if (DrawCard("nav-settings", T("SETTINGS", "PENGATURAN"),
+                             T("Language and file options", "Bahasa dan opsi file"),
+                             activePage == 3 ? T("OPEN", "DIBUKA") : "",
+                             activePage == 3, ImVec2(navWidth, 54.0f))) activePage = 3;
+                ImGui::EndTable();
+            }
 
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::Spacing();
 
-            if (ImGui::BeginChild("##MainPageBody", ImVec2(0.0f, -55.0f), false)) {
+            if (ImGui::BeginChild("##MainPageBody", ImVec2(0.0f, -51.0f), false)) {
                 if (activePage == 0) {
                     DrawSkinManager(state, callbacks);
                 } else if (activePage == 1) {
                     DrawModules(state, callbacks);
+                } else if (activePage == 2) {
+                    DrawCache(state);
                 } else {
-                    DrawCache(state, callbacks);
+                    DrawSettings(state, callbacks);
                 }
             }
             ImGui::EndChild();
 
-            // Settings and save are kept in a slim footer instead of crowding the tabs.
             ImGui::Spacing();
             ImGui::Separator();
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.13f, 0.16f, 0.96f));
-            if (DrawSettingsButton()) ImGui::OpenPopup("##DamzLanguageSettings");
+            ImGui::Spacing();
+            const float saveWidth = 106.0f;
+            ImGui::TextDisabled("%s", T("SETTINGS ARE SAVED", "PENGATURAN TERSIMPAN"));
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", T("LANGUAGE", "BAHASA"));
-            ImGui::SameLine();
-            if (ImGui::SmallButton(g_language == 0 ? "English" : "Indonesia")) {
-                ImGui::OpenPopup("##DamzLanguageSettings");
-            }
-            ImGui::SameLine();
-            const float saveW = 92.0f;
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - saveW));
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
+                ImGui::GetWindowContentRegionMax().x - saveWidth));
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.42f, 0.37f, 1.0f));
-            if (ImGui::Button(T("SAVE", "SIMPAN"), ImVec2(saveW, 32.0f))) {
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.13f, 0.52f, 0.45f, 1.0f));
+            if (ImGui::Button(T("SAVE", "SIMPAN"), ImVec2(saveWidth, 34.0f))) {
                 if (callbacks.onSaveConfig) callbacks.onSaveConfig();
             }
-            ImGui::PopStyleColor();
-            ImGui::PopStyleColor();
-
-            if (ImGui::BeginPopup("##DamzLanguageSettings")) {
-                ImGui::TextUnformatted(T("Interface language", "Bahasa antarmuka"));
-                ImGui::Separator();
-                if (ImGui::Selectable("English", g_language == 0)) {
-                    g_language = 0;
-                    if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
-                }
-                if (ImGui::Selectable("Bahasa Indonesia", g_language == 1)) {
-                    g_language = 1;
-                    if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
-                }
-                ImGui::EndPopup();
-            }
+            ImGui::PopStyleColor(2);
         }
         ImGui::End();
         ImGui::PopStyleColor();
