@@ -276,6 +276,18 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     const float scale = std::clamp(state.uiScale, 0.85f, 1.20f);
     const ImVec2 display = ImGui::GetIO().DisplaySize;
 
+    // Android may recreate/rotate the viewport while the plugin remains loaded.
+    // Re-anchor the floating button and release any stale press from the old orientation.
+    static ImVec2 previousDisplay(0.0f, 0.0f);
+    if (previousDisplay.x > 0.0f && previousDisplay.y > 0.0f &&
+        (previousDisplay.x != display.x || previousDisplay.y != display.y)) {
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        state.toggleBtnX = 16.0f;
+        state.toggleBtnY = std::clamp(display.y * 0.55f, 16.0f,
+                                      std::max(16.0f, display.y - 68.0f * scale));
+    }
+    previousDisplay = display;
+
     if (state.menuOpen) {
         const float width = std::max(260.0f, std::min(display.x * 0.88f, 540.0f * scale));
         const float height = std::max(220.0f, std::min(display.y * 0.78f, 540.0f * scale));
