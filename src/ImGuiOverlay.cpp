@@ -58,7 +58,7 @@ bool InitializeOverlay(SkinAnimMenuState* state,
     // Use Android's bundled Roboto family to avoid shipping extra font assets.
     silta::InitOptions options;
     options.theme = silta::Theme::dark(silta::BaseColor::zinc)
-                        .with_primary(silta::Color::from_hex("#8B5CF6"));
+                        .with_primary(silta::Color::hex(0x8B5CF6));
     options.scale = g_state ? g_state->uiScale : 1.0f;
     options.regular.path = "/system/fonts/Roboto-Regular.ttf";
     options.medium.path = "/system/fonts/Roboto-Medium.ttf";
