@@ -46,7 +46,7 @@ jobs:
           include_anchor = '#include "imgui_shared.h"'
           if b.count(include_anchor) != 1:
               raise SystemExit("RenderWare backend include anchor missing")
-          b = b.replace(include_anchor, include_anchor + '\\n\\nnamespace damz::ui { void OnRenderWareBackendReset(); }', 1)
+          b = b.replace(include_anchor, include_anchor + '\n\nnamespace damz::ui { void OnRenderWareBackendReset(); }', 1)
 
           s = shared_cpp.read_text()
           route_start = s.find("    const bool consumed = captured[finger];")
