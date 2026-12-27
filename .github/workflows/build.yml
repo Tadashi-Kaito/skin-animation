@@ -17,6 +17,8 @@ jobs:
           ./ifp_inspector_test
           g++ -std=c++17 -Wall -Wextra -Werror -Isrc tests/animation_pool_budget_test.cpp -o animation_pool_budget_test
           ./animation_pool_budget_test
+          g++ -std=c++17 -Wall -Wextra -Werror -Isrc tests/skin_catalog_test.cpp -o skin_catalog_test
+          ./skin_catalog_test
       - name: Fetch pinned RenderWare ImGui backend (Your-Wm base)
         run: |
           mkdir -p .deps
