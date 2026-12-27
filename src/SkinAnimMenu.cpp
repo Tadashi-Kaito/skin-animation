@@ -456,20 +456,25 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::BeginChild("##Sidebar", ImVec2(sideW, 0.0f), true,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::SetCursorPos(ImVec2(12.0f, 14.0f));
-            if (auto brand = silta::Card({.width = silta::fill, .id = "sidebar-brand"})) {
-                auto brandHeader = silta::CardHeader();
-                silta::CardTitle("DAMZ SKIN ANIMATION");
-                silta::CardDescription(T("Workspace", "Ruang kerja"));
+            if (sideW >= 150.0f) {
+                if (auto brand = silta::Card({.width = silta::fill, .id = "sidebar-brand"})) {
+                    auto brandHeader = silta::CardHeader();
+                    silta::CardTitle("DAMZ SKIN ANIMATION");
+                    silta::CardDescription(T("Workspace", "Ruang kerja"));
+                }
+            } else {
+                silta::Badge("DAMZ", {.variant = silta::Variant::primary});
             }
             ImGui::SetCursorPosX(18.0f);
             silta::Badge(T("MENU", "MENU"), {.variant = silta::Variant::secondary});
             ImGui::Spacing();
 
+            const bool compactNav = sideW < 150.0f;
             const char* nav[4] = {
-                T("Skin profiles", "Profil skin"),
-                T("Animations", "Animasi"),
-                T("File cache", "Cache file"),
-                T("Settings", "Pengaturan")
+                compactNav ? T("Skins", "Skin") : T("Skin profiles", "Profil skin"),
+                compactNav ? T("Anim.", "Anim.") : T("Animations", "Animasi"),
+                compactNav ? T("Files", "File") : T("File cache", "Cache file"),
+                compactNav ? T("Config", "Atur") : T("Settings", "Pengaturan")
             };
             for (int i = 0; i < 4; ++i) {
                 ImGui::PushID(100 + i);
@@ -501,8 +506,11 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.035f, 0.043f, 1.0f));
             ImGui::BeginChild("##PageHeader", ImVec2(0.0f, 64.0f), false,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::SetCursorPos(ImVec2(24.0f, 10.0f));
-            if (silta::Button(T("Save changes", "Simpan perubahan"), {
+            const float headerWidth = ImGui::GetWindowWidth();
+            const bool compactActions = headerWidth < 430.0f;
+            ImGui::SetCursorPos(ImVec2(compactActions ? 10.0f : 24.0f, 10.0f));
+            if (silta::Button(compactActions ? T("Save", "Simpan")
+                                             : T("Save changes", "Simpan perubahan"), {
                 .variant = silta::Variant::primary,
                 .size = silta::Size::lg
             })) {
