@@ -23,7 +23,7 @@ constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
 constexpr int kTouchCancel  = 4;
 
-constexpr long long kTimerStallTimeoutMs = 350;
+constexpr long long kTimerStallTimeoutMs = 1800;
 
 static const char* kUiLogPaths[] = {
     "/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/DamzMods/SkinAnimation/DamzSkinAnimation_UI.log",
@@ -145,16 +145,10 @@ static bool IsActivelyInGame() {
 
     ResolveGameStateSymbols();
 
-    // Use strict == 1 to avoid false positives if adjacent bytes are non-zero.
-    if (g_userPause && *g_userPause == 1) {
-        LogVisibilityTransition(false, "user_pause");
-        return false;
-    }
-
-    if (g_codePause && *g_codePause == 1) {
-        LogVisibilityTransition(false, "code_pause");
-        return false;
-    }
+    // Do not gate visibility on CTimer pause flags. On Android 2.10 these
+    // flags can transiently toggle during radar/map and touch transitions,
+    // causing the floating control to flash. The timer-stall guard below
+    // handles a genuinely paused/frozen game without reacting to one-frame flips.
 
     if (g_timerMs) {
         const auto nowClock = std::chrono::steady_clock::now();
