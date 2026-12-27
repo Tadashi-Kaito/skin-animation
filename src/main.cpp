@@ -41,6 +41,7 @@ static std::atomic<bool> g_uiIdleEnabled{true};
 
 static char g_settingsPath[PATH_MAX] = {};
 static int g_preferredLanguage = 0;
+static std::atomic<int> g_pendingPlayerModelId{-1};
 
 static bool InitializeSettingsPath() {
     if (!aml) return false;
@@ -77,6 +78,8 @@ static void SaveAllPreferences() {
     fprintf(file, "language=%d\n", language == 1 ? 1 : 0);
     if (!g_uiState.selectedSkin.empty())
         fprintf(file, "selected_skin=%s\n", g_uiState.selectedSkin.c_str());
+    if (g_uiState.playerModelId >= 0)
+        fprintf(file, "player_model_id=%d\n", g_uiState.playerModelId);
     fprintf(file, "master_enabled=%d\n", g_uiState.masterEnabled ? 1 : 0);
     fprintf(file, "redirect_walk=%d\n", g_uiState.redirectWalk ? 1 : 0);
     fprintf(file, "redirect_run=%d\n", g_uiState.redirectRun ? 1 : 0);
@@ -110,6 +113,7 @@ static void LoadPreferences() {
     char line[160] = {};
     char selectedSkin[96] = {};
     int language = 0;
+    int playerModelId = -1;
     int value = 0;
     while (fgets(line, sizeof(line), file)) {
         if (sscanf(line, "language=%d", &language) == 1) continue;
@@ -117,6 +121,7 @@ static void LoadPreferences() {
             g_uiState.selectedSkin = selectedSkin;
             continue;
         }
+        if (sscanf(line, "player_model_id=%d", &playerModelId) == 1) continue;
         if (sscanf(line, "master_enabled=%d", &value) == 1) {
             g_uiState.masterEnabled = value != 0; continue;
         }
@@ -139,6 +144,10 @@ static void LoadPreferences() {
     fclose(file);
 
     g_preferredLanguage = language == 1 ? 1 : 0;
+    if (playerModelId >= 0 && playerModelId <= 311 && playerModelId != 74) {
+        g_uiState.playerModelId = playerModelId;
+        g_pendingPlayerModelId.store(playerModelId, std::memory_order_relaxed);
+    }
     damz::ui::SetInterfaceLanguage(g_preferredLanguage);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
         "Preferences loaded: language=%s, master=%d, walk=%d, run=%d, sprint=%d, idle=%d, auto-delete=%d.",
@@ -162,6 +171,14 @@ static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
     callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); SaveAllPreferences(); };
     callbacks.onLanguageChanged = [](int language) { g_preferredLanguage = language == 1 ? 1 : 0; SaveAllPreferences(); };
     callbacks.onSkinSelected = [](const std::string&) { SaveAllPreferences(); };
+    callbacks.onPlayerModelSelected = [](int modelId, const std::string& modelName) {
+        if (modelId < 0 || modelId > 311 || modelId == 74) return;
+        g_uiState.playerModelId = modelId;
+        g_uiState.playerModelName = modelName;
+        g_uiState.lastStatusMessage = "Skin #" + std::to_string(modelId) + " (" + modelName + ") queued for player model change.";
+        g_pendingPlayerModelId.store(modelId, std::memory_order_relaxed);
+        SaveAllPreferences();
+    };
     callbacks.onSaveConfig = [] { SaveAllPreferences(); };
     return callbacks;
 }();
@@ -222,6 +239,15 @@ using RemoveAnimBlockFn = void (*)(int);
 using BlendAnimationHierFn = void* (*)(void*, void*, int, float);
 using AddAnimationHierFn = void* (*)(void*, void*, int);
 using StreamingVoidFn = void (*)();
+using StreamingRequestModelFn = void (*)(int, int);
+using StreamingLoadRequestedFn = void (*)(bool);
+using PedDeleteRwObjectFn = void (*)(void*);
+using PedSetModelIndexFn = void (*)(void*, unsigned int);
+
+static StreamingRequestModelFn g_streamingRequestModel = nullptr;
+static StreamingLoadRequestedFn g_streamingLoadRequested = nullptr;
+static PedDeleteRwObjectFn g_pedDeleteRwObject = nullptr;
+static PedSetModelIndexFn g_pedSetModelIndex = nullptr;
 
 static RwStreamOpenFn g_rwStreamOpen = nullptr;
 static RwStreamCloseFn g_rwStreamClose = nullptr;
@@ -1393,6 +1419,50 @@ static void SyncSkinAnimationOverlayState() {
     }
 }
 
+static void ApplyPendingPlayerModel(void* player) {
+    const int modelId = g_pendingPlayerModelId.exchange(-1, std::memory_order_relaxed);
+    if (modelId < 0) return;
+    if (modelId > 311 || modelId == 74) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Rejected unsupported player skin model ID %d.", modelId);
+        g_uiState.lastStatusMessage = "Unsupported player skin model ID.";
+        return;
+    }
+    if (!g_streamingRequestModel || !g_streamingLoadRequested ||
+        !g_pedDeleteRwObject || !g_pedSetModelIndex) {
+        WritePluginLog(ANDROID_LOG_WARN, "WARN",
+            "Player skin change skipped: required GTA streaming/model symbols are unavailable (RequestModel=%p, LoadAllRequestedModels=%p, DeleteRwObject=%p, SetModelIndex=%p).",
+            reinterpret_cast<void*>(g_streamingRequestModel),
+            reinterpret_cast<void*>(g_streamingLoadRequested),
+            reinterpret_cast<void*>(g_pedDeleteRwObject),
+            reinterpret_cast<void*>(g_pedSetModelIndex));
+        g_uiState.lastStatusMessage = "Player skin change unavailable: GTA model functions were not resolved.";
+        return;
+    }
+
+    int16_t currentModel = -1;
+    const bool currentModelReadable = SafeReadMemory(
+        &currentModel, reinterpret_cast<const uint8_t*>(player) + 50u, sizeof(currentModel));
+    if (currentModelReadable && currentModel == modelId) {
+        g_uiState.lastStatusMessage = "Player skin #" + std::to_string(modelId) + " is already active.";
+        return;
+    }
+
+    // Execute on CGame::Process after the original game update. Finish model
+    // streaming before replacing the player's RenderWare object.
+    g_streamingRequestModel(modelId, 2);
+    g_streamingLoadRequested(false);
+    g_pedDeleteRwObject(player);
+    g_pedSetModelIndex(player, static_cast<unsigned int>(modelId));
+
+    // Force the existing detector to rebind the new ped clump and matching IFP.
+    g_lastObservedModelIndex = -1;
+    g_lastObservedModelName.clear();
+    g_lastVerifiedPlayerClump = nullptr;
+    g_uiState.lastStatusMessage = "Applied player skin #" + std::to_string(modelId) + ".";
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Player model changed through Skin Profiles: model ID %d.", modelId);
+}
+
 static void HookedGameProcess() {
     if (g_originalGameProcess) {
         reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
@@ -1415,6 +1485,8 @@ static void HookedGameProcess() {
         }
         return;
     }
+
+    ApplyPendingPlayerModel(player);
 
     // Keep the floating control available even if the model-info table cannot
     // be resolved; skin/model inspection is independent of UI visibility.
@@ -1582,6 +1654,14 @@ ON_MOD_LOAD() {
         LOGW("libGTASA.so handle is not available; live player detection and native IFP streaming remain disabled");
     } else {
         const uintptr_t findPlayerPedAddress = aml->GetSym(gameLib, "_Z13FindPlayerPedi");
+        g_streamingRequestModel = reinterpret_cast<StreamingRequestModelFn>(
+            aml->GetSym(gameLib, "_ZN10CStreaming12RequestModelEii"));
+        g_streamingLoadRequested = reinterpret_cast<StreamingLoadRequestedFn>(
+            aml->GetSym(gameLib, "_ZN10CStreaming22LoadAllRequestedModelsEb"));
+        g_pedDeleteRwObject = reinterpret_cast<PedDeleteRwObjectFn>(
+            aml->GetSym(gameLib, "_ZN4CPed14DeleteRwObjectEv"));
+        g_pedSetModelIndex = reinterpret_cast<PedSetModelIndexFn>(
+            aml->GetSym(gameLib, "_ZN4CPed13SetModelIndexEj"));
         g_modelInfoTable = aml->GetSym(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE");
         g_modelInfoTableSize = g_modelInfoTable
             ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_modelInfoTable)) : 0;
@@ -1609,6 +1689,10 @@ ON_MOD_LOAD() {
         g_imGonnaUseStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming25ImGonnaUseStreamingMemoryEv"));
         g_haveUsedStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming24IHaveUsedStreamingMemoryEv"));
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming12RequestModelEii", "CStreaming::RequestModel(int, int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming22LoadAllRequestedModelsEb", "CStreaming::LoadAllRequestedModels(bool)");
+        ProbeGameSymbol(gameLib, "_ZN4CPed14DeleteRwObjectEv", "CPed::DeleteRwObject()");
+        ProbeGameSymbol(gameLib, "_ZN4CPed13SetModelIndexEj", "CPed::SetModelIndex(unsigned int)");
         ProbeGameSymbol(gameLib, "_ZN5CGame7ProcessEv", "CGame::Process()");
         ProbeGameSymbol(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE", "CModelInfo::ms_modelInfoPtrs (model-info pointer table)");
 
