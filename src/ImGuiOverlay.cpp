@@ -24,7 +24,7 @@ constexpr int kTouchMove    = 3;
 constexpr int kTouchCancel  = 4;
 
 // Ignore brief pause-flag flips during Android radar/touch transitions.
-constexpr long long kPauseDebounceMs = 1200;
+constexpr long long kPauseShowDebounceMs = 500;
 
 static const char* kUiLogPaths[] = {
     "/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/DamzMods/SkinAnimation/DamzSkinAnimation_UI.log",
@@ -139,12 +139,10 @@ static bool IsActivelyInGame() {
         return false;
     }
 
-    // The floating control belongs to live gameplay only. A valid local player
-    // is required, so it never appears on the front-end/main menu while the
-    // plugin is initialized. Pause flags are debounced because Android may
-    // briefly toggle them during radar/touch transitions.
+    // Never draw in the front-end or when the local player is unavailable.
     if (!g_gameSessionActive.load(std::memory_order_relaxed)) {
         g_pauseStateInitialized = false;
+        g_pauseCandidate = false;
         LogVisibilityTransition(false, "no_gameplay_session");
         return false;
     }
@@ -152,22 +150,30 @@ static bool IsActivelyInGame() {
     const bool pauseNow =
         (g_userPause && *g_userPause != 0) ||
         (g_codePause && *g_codePause != 0);
-
     const auto now = std::chrono::steady_clock::now();
-    if (!g_pauseStateInitialized) {
+
+    // Hide immediately as soon as the game reports pause/map. Only re-show
+    // after the unpaused state remains stable, preventing a one-frame flash
+    // while Android transitions into or out of the radar/pause screen.
+    if (pauseNow) {
         g_pauseStateInitialized = true;
-        g_pauseCandidate = pauseNow;
+        g_pauseCandidate = true;
         g_pauseCandidateSince = now;
-    } else if (pauseNow != g_pauseCandidate) {
-        g_pauseCandidate = pauseNow;
+        LogVisibilityTransition(false, "pause_or_map", 0);
+        return false;
+    }
+
+    if (!g_pauseStateInitialized || g_pauseCandidate) {
+        g_pauseStateInitialized = true;
+        g_pauseCandidate = false;
         g_pauseCandidateSince = now;
     }
 
     const auto stableMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         now - g_pauseCandidateSince).count();
 
-    if (g_pauseCandidate && stableMs >= kPauseDebounceMs) {
-        LogVisibilityTransition(false, "pause_menu", stableMs);
+    if (stableMs < kPauseShowDebounceMs) {
+        LogVisibilityTransition(false, "resume_debounce", stableMs);
         return false;
     }
 
