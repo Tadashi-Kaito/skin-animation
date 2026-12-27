@@ -56,94 +56,94 @@ static bool InitializeSettingsPath() {
     return false;
 }
 
-static void SaveLanguagePreference(int language) {
+static void SaveAllPreferences() {
     if (!g_settingsPath[0] && !InitializeSettingsPath()) {
-        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot create settings path; language preference was not saved.");
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot create settings path; preferences were not saved.");
         return;
     }
+
     char temporary[PATH_MAX];
     const int n = snprintf(temporary, sizeof(temporary), "%s.tmp", g_settingsPath);
     if (n <= 0 || static_cast<size_t>(n) >= sizeof(temporary)) return;
+
     FILE* file = fopen(temporary, "w");
     if (!file) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot open settings file for writing (errno=%d).", errno);
         return;
     }
-    char selectedSkin[96] = {};
-    FILE* existing = fopen(g_settingsPath, "r");
-    if (existing) {
-        char line[128] = {};
-        while (fgets(line, sizeof(line), existing)) {
-            // Read the whole settings file: language is usually the first line,
-            // while selected_skin follows it. Breaking early would silently
-            // discard the selected profile when the user changes language.
-            (void)sscanf(line, "selected_skin=%95s", selectedSkin);
-        }
-        fclose(existing);
-    }
+
+    const int language = damz::ui::GetInterfaceLanguage();
     fprintf(file, "language=%d\n", language == 1 ? 1 : 0);
-    if (selectedSkin[0]) fprintf(file, "selected_skin=%s\n", selectedSkin);
+    if (!g_uiState.selectedSkin.empty())
+        fprintf(file, "selected_skin=%s\n", g_uiState.selectedSkin.c_str());
+    fprintf(file, "master_enabled=%d\n", g_uiState.masterEnabled ? 1 : 0);
+    fprintf(file, "redirect_walk=%d\n", g_uiState.redirectWalk ? 1 : 0);
+    fprintf(file, "redirect_run=%d\n", g_uiState.redirectRun ? 1 : 0);
+    fprintf(file, "redirect_sprint=%d\n", g_uiState.redirectSprint ? 1 : 0);
+    fprintf(file, "redirect_idle=%d\n", g_uiState.redirectIdle ? 1 : 0);
+    fprintf(file, "auto_delete_prepared=%d\n",
+            g_uiState.autoDeletePreparedAfterLoad ? 1 : 0);
+
     const bool ok = fflush(file) == 0;
     const int closeResult = fclose(file);
     if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
         unlink(temporary);
-        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Failed to commit language preference (errno=%d).", errno);
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Failed to commit preferences (errno=%d).", errno);
         return;
     }
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language preference saved: %s", language == 1 ? "Bahasa Indonesia" : "English");
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Skin Animation preferences saved.");
 }
 
-
-static void SaveSelectedSkinPreference(const std::string& skin) {
-    if (skin.empty()) return;
-    if (!g_settingsPath[0] && !InitializeSettingsPath()) return;
-    int language = 0;
-    FILE* existing = fopen(g_settingsPath, "r");
-    if (existing) {
-        char line[128] = {};
-        while (fgets(line, sizeof(line), existing)) {
-            if (sscanf(line, "language=%d", &language) == 1) break;
-        }
-        fclose(existing);
-    }
-    char temporary[PATH_MAX];
-    const int n = snprintf(temporary, sizeof(temporary), "%s.tmp", g_settingsPath);
-    if (n <= 0 || static_cast<size_t>(n) >= sizeof(temporary)) return;
-    FILE* file = fopen(temporary, "w");
-    if (!file) return;
-    fprintf(file, "language=%d\nselected_skin=%s\n", language == 1 ? 1 : 0, skin.c_str());
-    const bool ok = fflush(file) == 0;
-    const int closeResult = fclose(file);
-    if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
-        unlink(temporary);
-        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Failed to save selected skin preference (errno=%d).", errno);
-        return;
-    }
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Selected IFP profile saved: %s", skin.c_str());
-}
-
-static void LoadLanguagePreference() {
+static void LoadPreferences() {
     if (!g_settingsPath[0] && !InitializeSettingsPath()) {
-        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Settings path unavailable; using default English interface.");
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Settings path unavailable; using default preferences.");
         return;
     }
+
     FILE* file = fopen(g_settingsPath, "r");
     if (!file) {
-        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "No saved interface language; defaulting to English.");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "No saved preferences; using defaults.");
         return;
     }
-    char line[128] = {};
+
+    char line[160] = {};
     int language = 0;
-    char selectedSkin[96] = {};
+    int value = 0;
     while (fgets(line, sizeof(line), file)) {
         if (sscanf(line, "language=%d", &language) == 1) continue;
-        if (sscanf(line, "selected_skin=%95s", selectedSkin) == 1) continue;
+        if (sscanf(line, "selected_skin=%95s", line) == 1) {
+            g_uiState.selectedSkin = line;
+            continue;
+        }
+        if (sscanf(line, "master_enabled=%d", &value) == 1) {
+            g_uiState.masterEnabled = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_walk=%d", &value) == 1) {
+            g_uiState.redirectWalk = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_run=%d", &value) == 1) {
+            g_uiState.redirectRun = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_sprint=%d", &value) == 1) {
+            g_uiState.redirectSprint = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_idle=%d", &value) == 1) {
+            g_uiState.redirectIdle = value != 0; continue;
+        }
+        if (sscanf(line, "auto_delete_prepared=%d", &value) == 1) {
+            g_uiState.autoDeletePreparedAfterLoad = value != 0; continue;
+        }
     }
     fclose(file);
-    language = language == 1 ? 1 : 0;
-    if (selectedSkin[0]) g_uiState.selectedSkin = selectedSkin;
-    damz::ui::SetInterfaceLanguage(language);
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language loaded: %s", language == 1 ? "Bahasa Indonesia" : "English");
+
+    damz::ui::SetInterfaceLanguage(language == 1 ? 1 : 0);
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
+        "Preferences loaded: language=%s, master=%d, walk=%d, run=%d, sprint=%d, idle=%d, auto-delete=%d.",
+        language == 1 ? "Bahasa Indonesia" : "English",
+        g_uiState.masterEnabled ? 1 : 0, g_uiState.redirectWalk ? 1 : 0,
+        g_uiState.redirectRun ? 1 : 0, g_uiState.redirectSprint ? 1 : 0,
+        g_uiState.redirectIdle ? 1 : 0,
+        g_uiState.autoDeletePreparedAfterLoad ? 1 : 0);
 }
 
 static void ApplyOverlaySettings() {
@@ -156,9 +156,10 @@ static void ApplyOverlaySettings() {
 
 static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
     damz::ui::SkinAnimMenuCallbacks callbacks;
-    callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); };
-    callbacks.onLanguageChanged = [](int language) { SaveLanguagePreference(language); };
-    callbacks.onSkinSelected = [](const std::string& skin) { SaveSelectedSkinPreference(skin); };
+    callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); SaveAllPreferences(); };
+    callbacks.onLanguageChanged = [](int) { SaveAllPreferences(); };
+    callbacks.onSkinSelected = [](const std::string&) { SaveAllPreferences(); };
+    callbacks.onSaveConfig = [] { SaveAllPreferences(); };
     return callbacks;
 }();
 static bool g_skinAnimUiInitialized = false;
@@ -1564,7 +1565,7 @@ ON_MOD_LOAD() {
     }
 
     InitializeFileLog();
-    LoadLanguagePreference();
+    LoadPreferences();
     LOGI("OnModLoad entered.");
     InstallSkinAnimationOverlay();
 
