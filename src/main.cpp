@@ -1635,6 +1635,15 @@ static void HookedGameProcess() {
         return;
     }
 
+    // If RenderWare init/drawing events were missed during an Android resume,
+    // retry overlay setup from the live game loop after the player is available.
+    // The retry is throttled and only runs while the overlay is not initialized.
+    static unsigned int overlayRetryFrames = 0;
+    if (!g_skinAnimUiInitialized && ++overlayRetryFrames >= 120u) {
+        overlayRetryFrames = 0;
+        EnsureSkinAnimationUI();
+    }
+
     // Keep the floating control available even if the model-info table cannot
     // be resolved; skin/model inspection is independent of UI visibility.
     damz::ui::SetOverlayGameSessionActive(true);
