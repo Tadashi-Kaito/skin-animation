@@ -55,7 +55,8 @@ static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
 static bool g_skinAnimUiInitialized = false;
 
 static void EnsureSkinAnimationUI() {
-    if (g_skinAnimUiInitialized) return;
+    // Called from RenderWare init and drawing events. InitializeOverlay is idempotent
+    // while healthy, and retries after the backend's reset callback marks it stale.
     ApplyOverlaySettings();
     g_skinAnimUiInitialized =
         damz::ui::InitializeOverlay(&g_uiState, &g_uiCallbacks);
