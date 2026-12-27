@@ -134,44 +134,14 @@ static void ResolveGameStateSymbols() {
 }
 
 static bool IsActivelyInGame() {
-    // Player availability is the primary gameplay-session signal. Do not
-    // infer visibility from the game timer: some Android pause/radar paths
-    // stop or reset that counter even though EGL continues rendering.
-    if (!g_state || !g_gameSessionActive.load(std::memory_order_relaxed)) {
-        g_pauseStateInitialized = false;
-        g_pauseCandidate = false;
-        LogVisibilityTransition(false, "no_player");
+    // TEMPORARY DEBUG MODE: keep the overlay visible whenever the plugin UI
+    // has been initialized. No player, pause, radar, or timer checks are
+    // allowed to hide it until stable rendering is confirmed on-device.
+    if (!g_state) {
+        LogVisibilityTransition(false, "ui_not_initialized");
         return false;
     }
-
-    ResolveGameStateSymbols();
-
-    // Hide only after a pause flag remains asserted continuously. This filters
-    // the short 0/1 transitions emitted during gameplay touch/radar changes.
-    const bool rawPaused =
-        (g_userPause && *g_userPause == 1) ||
-        (g_codePause && *g_codePause == 1);
-    const auto now = std::chrono::steady_clock::now();
-
-    if (!g_pauseStateInitialized) {
-        g_pauseStateInitialized = true;
-        g_pauseCandidate = rawPaused;
-        g_pauseCandidateSince = now;
-    } else if (rawPaused != g_pauseCandidate) {
-        g_pauseCandidate = rawPaused;
-        g_pauseCandidateSince = now;
-    }
-
-    if (g_pauseCandidate) {
-        const long long stableMs =
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - g_pauseCandidateSince).count();
-        if (stableMs >= kPauseDebounceMs) {
-            LogVisibilityTransition(false, "stable_pause", stableMs);
-            return false;
-        }
-    }
-
-    LogVisibilityTransition(true, "in_game");
+    LogVisibilityTransition(true, "forced_visible_debug");
     return true;
 }
 
