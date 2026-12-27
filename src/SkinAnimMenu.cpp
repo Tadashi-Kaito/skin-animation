@@ -199,7 +199,8 @@ static void DrawModules(SkinAnimMenuState& state,
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("%s", T("ANIMATION TYPES", "JENIS ANIMASI"));
+    silta::Badge(T("ANIMATION TYPES", "JENIS ANIMASI"),
+                 {.variant = silta::Variant::secondary});
     DrawToggleCard("walk", "WALK", T("Walking animation", "Animasi berjalan"),
                    state.redirectWalk, ImGui::GetContentRegionAvail().x, callbacks);
     ImGui::Spacing();
@@ -213,7 +214,8 @@ static void DrawModules(SkinAnimMenuState& state,
                    state.redirectIdle, ImGui::GetContentRegionAvail().x, callbacks);
 
     ImGui::Spacing();
-    ImGui::TextDisabled("%s", T("LIVE PLAYER STATUS", "STATUS KARAKTER"));
+    silta::Badge(T("LIVE PLAYER STATUS", "STATUS KARAKTER"),
+                 {.variant = silta::Variant::secondary});
     char liveDetail[192];
     std::snprintf(liveDetail, sizeof(liveDetail), "%s: %d  •  %s: %s",
                   T("Model ID", "ID Model"), state.activeModelIndex,
@@ -271,7 +273,8 @@ static void DrawSettings(SkinAnimMenuState& state,
     DrawPageHeading(T("Preferences", "Pengaturan"),
                     T("Configure the menu and file handling", "Atur tampilan menu dan pengelolaan file"));
 
-    ImGui::TextDisabled("%s", T("INTERFACE LANGUAGE", "BAHASA ANTARMUKA"));
+    silta::Badge(T("INTERFACE LANGUAGE", "BAHASA ANTARMUKA"),
+                 {.variant = silta::Variant::secondary});
     if (DrawCard("lang-en", "ENGLISH", T("Interface language", "Bahasa antarmuka"),
                  g_language == 0 ? T("SELECTED", "DIPILIH") : "",
                  g_language == 0, ImVec2(-1.0f, 68.0f))) {
@@ -287,7 +290,8 @@ static void DrawSettings(SkinAnimMenuState& state,
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("%s", T("FILE MANAGEMENT", "PENGELOLAAN FILE"));
+    silta::Badge(T("FILE MANAGEMENT", "PENGELOLAAN FILE"),
+                 {.variant = silta::Variant::secondary});
     DrawToggleCard("autodelete",
         T("CLEAN PREPARED AFTER LOAD", "BERSIHKAN PREPARED SETELAH DIMUAT"),
         T("Remove processed files only after a successful read",
@@ -475,28 +479,13 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::BeginChild("##MainArea", ImVec2(0.0f, 0.0f), false,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-            const char* pageTitle[4] = {
-                T("Skin profiles", "Profil skin"),
-                T("Animation controls", "Kontrol animasi"),
-                T("File cache", "Cache file"),
-                T("Settings", "Pengaturan")
-            };
-            const char* pageDescription[4] = {
-                T("Manage skin-specific animation profiles.", "Kelola profil animasi untuk setiap skin."),
-                T("Choose which animation redirects are active.", "Atur jenis animasi yang diaktifkan."),
-                T("Review files detected by the plugin.", "Periksa file yang terdeteksi plugin."),
-                T("Manage your interface and file preferences.", "Atur tampilan dan preferensi file.")
-            };
-
-            // Fixed page header with clear title and explicit actions.
+            // Compact action bar. Page title and description are rendered by
+            // the Silta Card heading inside the content surface, avoiding duplicates.
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.035f, 0.043f, 1.0f));
-            ImGui::BeginChild("##PageHeader", ImVec2(0.0f, 92.0f), false,
+            ImGui::BeginChild("##PageHeader", ImVec2(0.0f, 64.0f), false,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::SetCursorPos(ImVec2(24.0f, 15.0f));
-            ImGui::Text("%s", pageTitle[activePage]);
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - 124.0f));
-            if (silta::Button(T("Save", "Simpan"), {
+            ImGui::SetCursorPos(ImVec2(24.0f, 10.0f));
+            if (silta::Button(T("Save changes", "Simpan perubahan"), {
                 .variant = silta::Variant::primary,
                 .size = silta::Size::lg
             })) {
@@ -507,8 +496,6 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
                 .variant = silta::Variant::outline,
                 .size = silta::Size::lg
             })) state.menuOpen = false;
-            ImGui::SetCursorPos(ImVec2(24.0f, 49.0f));
-            ImGui::TextDisabled("%s", pageDescription[activePage]);
             ImGui::EndChild();
             ImGui::PopStyleColor();
 
