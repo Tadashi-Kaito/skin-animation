@@ -228,12 +228,15 @@ static uintptr_t g_cachedRwEnd = 0;
 
 // Maps vanilla CAnimBlendHierarchy* (from "ped") -> custom CAnimBlendHierarchy*
 // for each loaded private block, keyed by block name.
-static std::unordered_map<std::string, std::unordered_map<const void*, void*>> g_blockHierarchyMaps;
-static std::unordered_map<const void*, void*> g_activeHierarchyMap;
+using HierarchyMap = std::unordered_map<const void*, void*>;
+static std::unordered_map<std::string, HierarchyMap> g_blockHierarchyMaps;
+// Active maps point into per-block caches instead of copying their entries.
+static const HierarchyMap* g_activeHierarchyMap = nullptr;
 // Safe locomotion map for walk-style groups (e.g. group=56 woman/busywoman).
 // Keyed by GTA SA global AnimationId: 0=walk, 1=run, 2=sprint, 3=idle, 5=walk_start.
-static std::unordered_map<std::string, std::unordered_map<int, void*>> g_blockLocomotionMaps;
-static std::unordered_map<int, void*> g_activeLocomotionMap;
+using LocomotionMap = std::unordered_map<int, void*>;
+static std::unordered_map<std::string, LocomotionMap> g_blockLocomotionMaps;
+static const LocomotionMap* g_activeLocomotionMap = nullptr;
 static unsigned int g_loggedReplacedCount = 0;
 static unsigned int g_loggedGroupBlendCount = 0;
 static unsigned int g_loggedGroupAddCount = 0;
@@ -492,8 +495,8 @@ static size_t BuildAndActivateHierarchyMap(
             locoMap.count(5) ? locoMap[5] : nullptr);
     }
 
-    g_activeHierarchyMap = blockMap;
-    g_activeLocomotionMap = locoMap;
+    g_activeHierarchyMap = &blockMap;
+    g_activeLocomotionMap = &locoMap;
     g_loggedReplacedCount = 0;
     g_loggedGroupBlendCount = 0;
     g_loggedGroupAddCount = 0;
@@ -505,9 +508,9 @@ static size_t BuildAndActivateHierarchyMap(
 
 static void* HookedBlendAnimationHier(void* clump, void* hierarchy, int flags, float delta) {
     if (clump && clump == g_lastVerifiedPlayerClump &&
-        g_activeCustomBlock && hierarchy && !g_activeHierarchyMap.empty()) {
-        auto it = g_activeHierarchyMap.find(hierarchy);
-        if (it != g_activeHierarchyMap.end() && it->second) {
+        g_activeCustomBlock && hierarchy && g_activeHierarchyMap && !g_activeHierarchyMap->empty()) {
+        auto it = g_activeHierarchyMap->find(hierarchy);
+        if (it != g_activeHierarchyMap->end() && it->second) {
             if (g_loggedReplacedCount < 16) {
                 ++g_loggedReplacedCount;
                 WritePluginLog(ANDROID_LOG_INFO, "INFO",
@@ -604,8 +607,9 @@ static void* TrySafeLocomotionRedirect(const char* hookName, void* clump, int as
     if (!enabled) return nullptr;
     if (assocGroup < 54 || assocGroup > 68) return nullptr;
 
-    auto lit = g_activeLocomotionMap.find(animId);
-    if (lit == g_activeLocomotionMap.end() || !lit->second) return nullptr;
+    if (!g_activeLocomotionMap) return nullptr;
+    auto lit = g_activeLocomotionMap->find(animId);
+    if (lit == g_activeLocomotionMap->end() || !lit->second) return nullptr;
 
     uint16_t tplFlags = 0x2;
     uint16_t w8 = 0, w10 = 0, w12 = 0, w14 = 0;
@@ -649,8 +653,9 @@ static void* TrySafeLocomotionAddRedirect(void* clump, int assocGroup, int animI
     if (!enabled || !g_uiMasterEnabled.load(std::memory_order_relaxed)) return nullptr;
     if (assocGroup < 54 || assocGroup > 68) return nullptr;
 
-    auto lit = g_activeLocomotionMap.find(animId);
-    if (lit == g_activeLocomotionMap.end() || !lit->second) return nullptr;
+    if (!g_activeLocomotionMap) return nullptr;
+    auto lit = g_activeLocomotionMap->find(animId);
+    if (lit == g_activeLocomotionMap->end() || !lit->second) return nullptr;
 
     uint16_t tplFlags = 0x2;
     uint16_t w8 = 0, w10 = 0, w12 = 0, w14 = 0;
@@ -1291,14 +1296,14 @@ static void ObservePlayerModel(void* player) {
         if (g_activeCustomBlock) {
             WritePluginLog(ANDROID_LOG_INFO, "INFO",
                 "Clearing active custom block (%s, mappedAnims=%zu) on switch to %s; falling back to vanilla animations.",
-                g_activeCustomModel.c_str(), g_activeHierarchyMap.size(), modelName);
+                g_activeCustomModel.c_str(), g_activeHierarchyMap ? g_activeHierarchyMap->size() : 0u, modelName);
             ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
             g_activeCustomBlock = nullptr;
             g_activeCustomBlockIndex = -1;
             g_activeCustomBlockName.clear();
             g_activeCustomModel.clear();
-            g_activeHierarchyMap.clear();
-            g_activeLocomotionMap.clear();
+            g_activeHierarchyMap = nullptr;
+            g_activeLocomotionMap = nullptr;
         }
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
     } else {
@@ -1314,9 +1319,10 @@ static void SyncSkinAnimationOverlayState() {
     g_uiState.activeModelName = g_lastObservedModelName.empty() ? "none" : g_lastObservedModelName;
     g_uiState.activePrivateBlock = g_activeCustomBlockName;
     g_uiState.activeBlockIndex = g_activeCustomBlockIndex;
-    g_uiState.activeMappedAnims = static_cast<uint32_t>(g_activeHierarchyMap.size());
+    g_uiState.activeMappedAnims = g_activeHierarchyMap
+        ? static_cast<uint32_t>(g_activeHierarchyMap->size()) : 0u;
     g_uiState.customActive = g_activeCustomBlock != nullptr &&
-        !g_activeHierarchyMap.empty() && !g_activeCustomBlockName.empty();
+        g_activeHierarchyMap && !g_activeHierarchyMap->empty() && !g_activeCustomBlockName.empty();
 
     int32_t blocks = -1;
     int32_t animations = -1;
