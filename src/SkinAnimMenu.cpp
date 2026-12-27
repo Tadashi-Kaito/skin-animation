@@ -56,47 +56,51 @@ static bool ContainsIgnoreCase(const std::string& value, const char* query) {
 static bool DrawCard(const char* id, const char* title, const char* subtitle,
                      const char* status, bool active, ImVec2 size) {
     ImGui::PushID(id);
-    const ImVec4 normal = active ? ImVec4(0.19f, 0.13f, 0.27f, 1.0f)
+    const ImVec4 normal = active ? ImVec4(0.105f, 0.085f, 0.145f, 1.0f)
                                  : ImVec4(0.075f, 0.075f, 0.09f, 1.0f);
-    const ImVec4 hover = active ? ImVec4(0.25f, 0.17f, 0.35f, 1.0f)
-                                : ImVec4(0.13f, 0.12f, 0.15f, 1.0f);
+    const ImVec4 hover = active ? ImVec4(0.145f, 0.115f, 0.195f, 1.0f)
+                                : ImVec4(0.115f, 0.11f, 0.135f, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, normal);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12f, 0.43f, 0.39f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 13.0f);
-    const bool pressed = ImGui::Button("##card", size);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.14f, 0.24f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 10.0f));
+    const bool pressed = ImGui::Button("##row", size);
     const ImVec2 p = ImGui::GetItemRectMin();
     const ImVec2 q = ImGui::GetItemRectMax();
     ImDrawList* draw = ImGui::GetWindowDrawList();
-
-    const ImU32 titleColor = ImGui::GetColorU32(ImGuiCol_Text);
-    const ImU32 subColor = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const ImU32 accentColor = ImGui::GetColorU32(active ? ImVec4(0.72f, 0.56f, 0.98f, 1.0f)
-                                                         : ImVec4(0.43f, 0.39f, 0.50f, 1.0f));
-    draw->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 10.0f),
-                        ImVec2(p.x + 4.0f, q.y - 10.0f), accentColor, 2.0f);
-    // Keep text inside a predictable left column and reserve the right edge for status.
-    const ImVec2 clipMin(p.x + 10.0f, p.y + 5.0f);
-    const ImVec2 clipMax(q.x - 8.0f, q.y - 4.0f);
-    draw->PushClipRect(clipMin, ImVec2(q.x - 94.0f, q.y - 4.0f), true);
-    draw->AddText(ImVec2(p.x + 14.0f, p.y + 11.0f), titleColor,
-                  title ? title : "");
+    const ImU32 border = ImGui::GetColorU32(active
+        ? ImVec4(0.48f, 0.35f, 0.68f, 0.9f)
+        : ImVec4(0.19f, 0.19f, 0.23f, 1.0f));
+    draw->AddRect(p, q, border, 8.0f, 0, 1.0f);
+    if (active) {
+        draw->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 9.0f),
+                            ImVec2(p.x + 3.0f, q.y - 9.0f),
+                            ImGui::GetColorU32(ImVec4(0.70f, 0.53f, 0.96f, 1.0f)), 2.0f);
+    }
+    const float textRight = status && status[0] ? q.x - 110.0f : q.x - 12.0f;
+    draw->PushClipRect(ImVec2(p.x + 12.0f, p.y + 3.0f),
+                       ImVec2(textRight, q.y - 3.0f), true);
+    draw->AddText(ImVec2(p.x + 15.0f, p.y + 11.0f),
+                  ImGui::GetColorU32(ImGuiCol_Text), title ? title : "");
     if (subtitle && subtitle[0]) {
-        draw->PopClipRect();
-        draw->PushClipRect(clipMin, clipMax, true);
-        draw->AddText(ImVec2(p.x + 14.0f, p.y + 36.0f), subColor, subtitle);
+        draw->AddText(ImVec2(p.x + 15.0f, p.y + 35.0f),
+                      ImGui::GetColorU32(ImGuiCol_TextDisabled), subtitle);
     }
     draw->PopClipRect();
     if (status && status[0]) {
         const ImVec2 statusSize = ImGui::CalcTextSize(status);
-        draw->PushClipRect(ImVec2(q.x - statusSize.x - 14.0f, p.y + 5.0f),
-                           ImVec2(q.x - 6.0f, p.y + 30.0f), true);
-        draw->AddText(ImVec2(q.x - statusSize.x - 12.0f, p.y + 12.0f),
-                      accentColor, status);
-        draw->PopClipRect();
+        const float pillW = statusSize.x + 18.0f;
+        const ImVec2 pillMin(q.x - pillW - 13.0f, p.y + (q.y - p.y - 25.0f) * 0.5f);
+        const ImVec2 pillMax(q.x - 13.0f, pillMin.y + 25.0f);
+        draw->AddRectFilled(pillMin, pillMax,
+            ImGui::GetColorU32(active ? ImVec4(0.22f, 0.16f, 0.31f, 1.0f)
+                                      : ImVec4(0.12f, 0.12f, 0.15f, 1.0f)), 6.0f);
+        draw->AddText(ImVec2(pillMin.x + 9.0f, pillMin.y + 5.0f),
+            ImGui::GetColorU32(active ? ImVec4(0.82f, 0.70f, 1.0f, 1.0f)
+                                      : ImVec4(0.65f, 0.64f, 0.70f, 1.0f)), status);
     }
-
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(3);
     ImGui::PopID();
     return pressed;
