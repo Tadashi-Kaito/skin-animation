@@ -1,6 +1,6 @@
 # GTA SA Android 2.10 ARM64: model-index ABI audit
 
-Status: source-derived candidate; **model-memory reads are not enabled**. The current diagnostic build calls `FindPlayerPed(-1)` from a hook on `CGame::Process()` and records only whether the returned pointer is null or changes. It does not dereference that pointer.
+Status: source-derived candidate offsets are currently used for **guarded, read-only model observation**. The hook calls `FindPlayerPed(-1)` from `CGame::Process()`, then validates candidate ranges against `/proc/self/maps` before reading the model index, model-info table entry, and bounded model-name field. This is not a claim that the offsets have been confirmed on every device; a fresh runtime log from the target GTA SA Android 2.10 build is still required.
 
 ## Evidence from the matching source tree
 
@@ -39,10 +39,14 @@ For a model-info object, the polymorphic base contributes an 8-byte vptr at offs
 - It installs a hook on `CGame::Process()`.
 - The hook calls the original game process function first, then calls `FindPlayerPed(-1)`.
 - It logs a null result once while waiting for player initialization, or logs when the returned player pointer changes.
+- It polls the model observation path every 30 game-process frames rather than every frame.
+- It reads the candidate `m_nModelIndex` at offset 50 only after a readable-range check, verifies the index is in `[0, 19999]`, then reads the corresponding pointer from `CModelInfo::ms_modelInfoPtrs` after checking the exported table size.
+- It reads the 21-byte candidate model-name field at offset 12 only after checking the complete range and requires a NUL terminator plus printable ASCII.
+- It also performs pointer-only RenderWare object diagnostics; those diagnostics do not prove the clump layout is valid.
 - These hook messages are written to the persistent `DamzSkinAnimation.log` as well as Android Logcat.
-- It does **not** read `m_nModelIndex`, dereference `CModelInfo::ms_modelInfoPtrs`, or read a model name.
+- All observations are read-only. No model-index, model-table, or animation-pool memory is written by this detection path.
 
-This diagnostic call path still requires confirmation on the user's actual device through a fresh log. A successful hook-install message alone does not prove that the hook is executing or that the returned pointer is valid.
+This diagnostic call path still requires confirmation on the user's actual device through a fresh log. A successful hook-install message alone does not prove that the hook is executing, that the candidate offsets match the installed binary, or that a valid model name was observed. Treat any failed range/index/name check as a paused observation, not as evidence that the skin has no IFP.
 
 ## IFP loading and streaming safety findings
 
