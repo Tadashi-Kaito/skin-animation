@@ -37,18 +37,19 @@ void SetOverlayGameSessionActive(bool) {
     // UI visibility is determined by MobileMenu/CTimer, not player-pointer timing.
 }
 
-void InitializeOverlay(SkinAnimMenuState* state,
+bool InitializeOverlay(SkinAnimMenuState* state,
                        const SkinAnimMenuCallbacks* callbacks) {
     g_state = state;
     if (callbacks) g_callbacks = *callbacks;
-    if (g_initialized) return;
+    if (g_initialized) return true;
 
     if (!ImGui_ImplRenderWare_Init(&DrawFrame)) {
         g_initialized = false;
-        return;
+        return false;
     }
     ApplyMaterialFlatTheme(g_state ? g_state->uiScale : 1.0f);
     g_initialized = true;
+    return true;
 }
 
 void RenderOverlayFrame(int, int) {
