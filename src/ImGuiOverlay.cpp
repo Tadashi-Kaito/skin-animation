@@ -54,19 +54,39 @@ bool InitializeOverlay(SkinAnimMenuState* state,
         g_lastDrawFrame = {};
         g_renderContext = EGL_NO_CONTEXT;
     }
-    if (g_initialized && currentContext != EGL_NO_CONTEXT && g_renderContext == EGL_NO_CONTEXT)
-        g_renderContext = currentContext;
+    // If the backend is marked initialized but its EGL context was never
+    // recorded, discard it instead of assuming it belongs to the current surface.
+    if (g_initialized && currentContext != EGL_NO_CONTEXT && g_renderContext == EGL_NO_CONTEXT) {
+        ImGui_ImplRenderWare_Shutdown();
+        g_initialized = false;
+        g_lastDrawFrame = {};
+    }
 
     if (g_initialized && g_lastDrawFrame.time_since_epoch().count() != 0 &&
         std::chrono::steady_clock::now() - g_lastDrawFrame > std::chrono::milliseconds(1800)) {
         ImGui_ImplRenderWare_Shutdown();
         g_initialized = false;
         g_lastDrawFrame = {};
+        g_renderContext = EGL_NO_CONTEXT;
     }
     if (g_initialized) return true;
 
+    // RenderWare's ImGui backend must only be created while GTA owns a live
+    // EGL context. Process hooks can still run while Android is backgrounded.
+    if (currentContext == EGL_NO_CONTEXT) return false;
+
     if (!ImGui_ImplRenderWare_Init(&DrawFrame)) {
         g_initialized = false;
+        g_renderContext = EGL_NO_CONTEXT;
+        return false;
+    }
+
+    const EGLContext initializedContext = eglGetCurrentContext();
+    if (initializedContext == EGL_NO_CONTEXT || initializedContext != currentContext) {
+        ImGui_ImplRenderWare_Shutdown();
+        g_initialized = false;
+        g_lastDrawFrame = {};
+        g_renderContext = EGL_NO_CONTEXT;
         return false;
     }
 
