@@ -42,6 +42,13 @@ static std::atomic<bool> g_uiIdleEnabled{true};
 static char g_settingsPath[PATH_MAX] = {};
 static int g_preferredLanguage = 0;
 static std::atomic<int> g_pendingPlayerModelId{-1};
+static std::atomic<bool> g_restorePlayerModelOnStartup{false};
+static unsigned int g_playerStableFrames = 0;
+static int g_playerModelInFlightId = -1;
+static void* g_playerModelInFlightPed = nullptr;
+static unsigned int g_playerModelVerifyFrames = 0;
+static unsigned int g_playerModelApplyAttempts = 0;
+static bool g_loggedPlayerModelSymbolsUnavailable = false;
 
 static bool InitializeSettingsPath() {
     if (!aml) return false;
@@ -147,6 +154,9 @@ static void LoadPreferences() {
     if (playerModelId >= 0 && playerModelId <= 311 && playerModelId != 74) {
         g_uiState.playerModelId = playerModelId;
         g_pendingPlayerModelId.store(playerModelId, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(true, std::memory_order_relaxed);
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
+            "Saved player model ID %d restored from settings; waiting for the game world to initialize.", playerModelId);
     }
     damz::ui::SetInterfaceLanguage(g_preferredLanguage);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
@@ -177,6 +187,11 @@ static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
         g_uiState.playerModelName = modelName;
         g_uiState.lastStatusMessage = "Skin #" + std::to_string(modelId) + " (" + modelName + ") queued for player model change.";
         g_pendingPlayerModelId.store(modelId, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
         SaveAllPreferences();
     };
     callbacks.onSaveConfig = [] { SaveAllPreferences(); };
@@ -1420,49 +1435,100 @@ static void SyncSkinAnimationOverlayState() {
 }
 
 static void ApplyPendingPlayerModel(void* player) {
-    const int modelId = g_pendingPlayerModelId.exchange(-1, std::memory_order_relaxed);
+    const int modelId = g_pendingPlayerModelId.load(std::memory_order_relaxed);
     if (modelId < 0) return;
+
     if (modelId > 311 || modelId == 74) {
+        int expected = modelId;
+        g_pendingPlayerModelId.compare_exchange_strong(expected, -1, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Rejected unsupported player skin model ID %d.", modelId);
         g_uiState.lastStatusMessage = "Unsupported player skin model ID.";
         return;
     }
+
+    // A saved choice is restored only after the player object has remained
+    // stable for a short period. During startup the game may create a temporary
+    // CJ ped and replace it again while loading the actual world.
+    if (g_restorePlayerModelOnStartup.load(std::memory_order_relaxed) &&
+        g_playerStableFrames < 120u) return;
+
     if (!g_streamingRequestModel || !g_streamingLoadRequested ||
         !g_pedDeleteRwObject || !g_pedSetModelIndex) {
-        WritePluginLog(ANDROID_LOG_WARN, "WARN",
-            "Player skin change skipped: required GTA streaming/model symbols are unavailable (RequestModel=%p, LoadAllRequestedModels=%p, DeleteRwObject=%p, SetModelIndex=%p).",
-            reinterpret_cast<void*>(g_streamingRequestModel),
-            reinterpret_cast<void*>(g_streamingLoadRequested),
-            reinterpret_cast<void*>(g_pedDeleteRwObject),
-            reinterpret_cast<void*>(g_pedSetModelIndex));
-        g_uiState.lastStatusMessage = "Player skin change unavailable: GTA model functions were not resolved.";
+        if (!g_loggedPlayerModelSymbolsUnavailable) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Player skin restore is waiting: required GTA streaming/model symbols are unavailable (RequestModel=%p, LoadAllRequestedModels=%p, DeleteRwObject=%p, SetModelIndex=%p).",
+                reinterpret_cast<void*>(g_streamingRequestModel),
+                reinterpret_cast<void*>(g_streamingLoadRequested),
+                reinterpret_cast<void*>(g_pedDeleteRwObject),
+                reinterpret_cast<void*>(g_pedSetModelIndex));
+            g_loggedPlayerModelSymbolsUnavailable = true;
+        }
+        g_uiState.lastStatusMessage = "Waiting for GTA player model functions.";
         return;
     }
 
     int16_t currentModel = -1;
-    const bool currentModelReadable = SafeReadMemory(
-        &currentModel, reinterpret_cast<const uint8_t*>(player) + 50u, sizeof(currentModel));
-    if (currentModelReadable && currentModel == modelId) {
-        g_uiState.lastStatusMessage = "Player skin #" + std::to_string(modelId) + " is already active.";
+    if (!SafeReadMemory(&currentModel,
+            reinterpret_cast<const uint8_t*>(player) + 50u, sizeof(currentModel))) {
         return;
     }
 
-    // Execute on CGame::Process after the original game update. Finish model
-    // streaming before replacing the player's RenderWare object.
+    if (currentModel == modelId) {
+        int expected = modelId;
+        g_pendingPlayerModelId.compare_exchange_strong(expected, -1, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
+        g_loggedPlayerModelSymbolsUnavailable = false;
+        g_uiState.lastStatusMessage = "Player skin #" + std::to_string(modelId) + " restored.";
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Saved player skin restore confirmed: model ID %d is active.", modelId);
+        return;
+    }
+
+    if (g_playerModelInFlightId != modelId || g_playerModelInFlightPed != player) {
+        g_playerModelInFlightId = modelId;
+        g_playerModelInFlightPed = player;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
+    } else if (g_playerModelVerifyFrames > 0u) {
+        --g_playerModelVerifyFrames;
+        return;
+    }
+
+    if (g_playerModelApplyAttempts >= 3u) {
+        int expected = modelId;
+        g_pendingPlayerModelId.compare_exchange_strong(expected, -1, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_uiState.lastStatusMessage = "Could not restore saved player skin; keeping current model to avoid repeated changes.";
+        WritePluginLog(ANDROID_LOG_ERROR, "ERROR",
+            "Player skin restore failed after %u attempts: requested=%d, current=%d. No further model writes will be attempted this session.",
+            g_playerModelApplyAttempts, modelId, currentModel);
+        return;
+    }
+
+    // Execute on the game thread. Keep the request pending until the next
+    // observations confirm that the requested model really became active.
     g_streamingRequestModel(modelId, 2);
     g_streamingLoadRequested(false);
     g_pedDeleteRwObject(player);
     g_pedSetModelIndex(player, static_cast<unsigned int>(modelId));
 
-    // Force the existing detector to rebind the new ped clump and matching IFP.
+    ++g_playerModelApplyAttempts;
+    g_playerModelVerifyFrames = 45u;
     g_lastObservedModelIndex = -1;
     g_lastObservedModelName.clear();
     g_lastVerifiedPlayerClump = nullptr;
-    g_uiState.lastStatusMessage = "Applied player skin #" + std::to_string(modelId) + ".";
+    g_uiState.lastStatusMessage = "Applying player skin #" + std::to_string(modelId) + "...";
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
-        "Player model changed through Skin Profiles: model ID %d.", modelId);
+        "Player model apply attempt %u/3: requested model ID %d (current model ID %d).",
+        g_playerModelApplyAttempts, modelId, currentModel);
 }
-
 static void HookedGameProcess() {
     if (g_originalGameProcess) {
         reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
@@ -1486,8 +1552,6 @@ static void HookedGameProcess() {
         return;
     }
 
-    ApplyPendingPlayerModel(player);
-
     // Keep the floating control available even if the model-info table cannot
     // be resolved; skin/model inspection is independent of UI visibility.
     damz::ui::SetOverlayGameSessionActive(true);
@@ -1499,7 +1563,16 @@ static void HookedGameProcess() {
         g_lastObservedModelName.clear();
         g_loggedModelReadFailure = false;
         g_modelProbeFrames = 0;
+        g_playerStableFrames = 0;
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
+    } else if (g_playerStableFrames < 1000000u) {
+        ++g_playerStableFrames;
     }
+
+    ApplyPendingPlayerModel(player);
 
     // Poll at a low frequency so skin changes can be detected without scanning
     // /proc/self/maps on every rendered frame.
