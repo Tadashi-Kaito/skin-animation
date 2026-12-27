@@ -366,13 +366,16 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::Separator();
             ImGui::Spacing();
 
-            if (activePage == 0) {
-                DrawSkinManager(state, callbacks);
-            } else if (activePage == 1) {
-                DrawModules(state, callbacks);
-            } else {
-                DrawCache(state, callbacks);
+            if (ImGui::BeginChild("##MainPageBody", ImVec2(0.0f, -55.0f), false)) {
+                if (activePage == 0) {
+                    DrawSkinManager(state, callbacks);
+                } else if (activePage == 1) {
+                    DrawModules(state, callbacks);
+                } else {
+                    DrawCache(state, callbacks);
+                }
             }
+            ImGui::EndChild();
 
             // Settings and save are kept in a slim footer instead of crowding the tabs.
             ImGui::Spacing();
