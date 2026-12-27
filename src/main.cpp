@@ -74,7 +74,10 @@ static void SaveLanguagePreference(int language) {
     if (existing) {
         char line[128] = {};
         while (fgets(line, sizeof(line), existing)) {
-            if (sscanf(line, "selected_skin=%95s", selectedSkin) == 1) break;
+            // Read the whole settings file: language is usually the first line,
+            // while selected_skin follows it. Breaking early would silently
+            // discard the selected profile when the user changes language.
+            (void)sscanf(line, "selected_skin=%95s", selectedSkin);
         }
         fclose(existing);
     }
