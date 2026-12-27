@@ -451,15 +451,14 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.045f, 0.055f, 1.0f));
             ImGui::BeginChild("##Sidebar", ImVec2(sideW, 0.0f), true,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::SetCursorPos(ImVec2(18.0f, 20.0f));
-            ImGui::TextColored(ImVec4(0.75f, 0.61f, 1.0f, 1.0f), "DAMZ");
-            ImGui::SameLine();
-            ImGui::TextUnformatted("SKIN ANIMATION");
+            ImGui::SetCursorPos(ImVec2(12.0f, 14.0f));
+            if (auto brand = silta::Card({.width = silta::fill, .id = "sidebar-brand"})) {
+                auto brandHeader = silta::CardHeader();
+                silta::CardTitle("DAMZ SKIN ANIMATION");
+                silta::CardDescription(T("Workspace", "Ruang kerja"));
+            }
             ImGui::SetCursorPosX(18.0f);
-            ImGui::TextDisabled("%s", T("WORKSPACE", "RUANG KERJA"));
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 18.0f);
-            ImGui::SetCursorPosX(18.0f);
-            ImGui::TextDisabled("%s", T("MENU", "MENU"));
+            silta::Badge(T("MENU", "MENU"), {.variant = silta::Variant::secondary});
             ImGui::Spacing();
 
             const char* nav[4] = {
@@ -483,11 +482,9 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
                 ImGui::Spacing();
             }
 
-            ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - 62.0f));
+            ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - 54.0f));
             ImGui::SetCursorPosX(18.0f);
-            ImGui::Separator();
-            ImGui::SetCursorPosX(18.0f);
-            ImGui::TextDisabled("v1.0  •  %s", T("ARM64", "ARM64"));
+            silta::Badge("v1.0  •  ARM64", {.variant = silta::Variant::outline});
             ImGui::EndChild();
             ImGui::PopStyleColor();
 
@@ -532,15 +529,9 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.035f, 0.043f, 1.0f));
             ImGui::BeginChild("##SectionTabs", ImVec2(0.0f, 62.0f), false,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::SetCursorPos(ImVec2(24.0f, 13.0f));
-            ImGui::TextUnformatted(sectionTitle[activePage]);
-            const ImVec2 tabMin = ImGui::GetItemRectMin();
-            const ImVec2 tabMax = ImGui::GetItemRectMax();
-            ImGui::GetWindowDrawList()->AddLine(
-                ImVec2(tabMin.x, tabMax.y + 11.0f),
-                ImVec2(tabMax.x + 18.0f, tabMax.y + 11.0f),
-                ImGui::GetColorU32(ImVec4(0.72f, 0.55f, 0.98f, 1.0f)), 2.5f);
-            ImGui::SetCursorPos(ImVec2(std::max(tabMax.x + 42.0f, 210.0f), 15.0f));
+            ImGui::SetCursorPos(ImVec2(24.0f, 15.0f));
+            silta::Badge(sectionTitle[activePage], {.variant = silta::Variant::primary});
+            ImGui::SetCursorPos(ImVec2(205.0f, 15.0f));
             silta::Badge(sectionHint[activePage], {.variant = silta::Variant::secondary});
             ImGui::SetCursorPos(ImVec2(24.0f, 50.0f));
             ImGui::Separator();
