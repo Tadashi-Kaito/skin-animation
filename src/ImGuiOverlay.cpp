@@ -61,6 +61,15 @@ bool HandleOverlayTouch(int, float, float) {
     return false;
 }
 
+// Called by the pinned RenderWare backend's shared-coordinator reset callback.
+// The backend destroys its ImGui context itself; allow the next game draw/init event
+// to recreate it instead of leaving our wrapper's initialized flag stale.
+void OnRenderWareBackendReset() {
+    g_initialized = false;
+    g_state = nullptr;
+    g_callbacks = {};
+}
+
 void ShutdownOverlay() {
     if (g_initialized) ImGui_ImplRenderWare_Shutdown();
     g_initialized = false;
