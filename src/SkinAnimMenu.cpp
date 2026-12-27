@@ -82,7 +82,7 @@ static bool DrawSkinCatalogCard(const char* id, const char* title, const char* s
         {
             auto content = silta::CardContent({.gap = 10.0f});
             silta::Badge(available ? T("IFP AVAILABLE", "IFP TERSEDIA")
-                                   : T("IFP NOT AVAILABLE", "IFP TIDAK TERSEDIA"), {
+                                   : T("IFP NOT DETECTED", "IFP TIDAK TERDETEKSI"), {
                 .variant = available ? silta::Variant::primary : silta::Variant::secondary
             });
             pressed = silta::Button(selected ? T("Selected", "Dipilih") : T("Select skin", "Pilih skin"), {
@@ -154,8 +154,8 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     static int visibleLimit = 40;
 
     DrawPageHeading(T("Choose a skin profile", "Pilih profil skin"),
-                    T("Search by skin ID or model name. Every standard GTA SA skin is listed.",
-                      "Cari berdasarkan ID skin atau nama model. Semua skin standar GTA SA ditampilkan."));
+                    T("Search by ID or model name. IFP status checks matching files in scanned folders.",
+                      "Cari berdasarkan ID atau nama model. Status IFP memeriksa file yang cocok di folder hasil pemindaian."));
 
     static bool showSearchKeyboard = false;
     silta::Input("##SkinSearch", search, sizeof(search), {
@@ -262,7 +262,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     }
     DrawInfoCard("selected-profile", selectedTitle.c_str(), selectedDetail,
                  selectedFound ? T("IFP AVAILABLE", "IFP TERSEDIA")
-                               : (selectedEntry ? T("IFP NOT AVAILABLE", "IFP TIDAK TERSEDIA")
+                               : (selectedEntry ? T("IFP NOT DETECTED", "IFP TIDAK TERDETEKSI")
                                                 : T("NOT IN CATALOG", "TIDAK ADA DI KATALOG")),
                  selectedFound);
 
@@ -329,7 +329,45 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             })) visibleLimit += 40;
         }
     }
-}
+
+    int customCount = 0;
+    int customShown = 0;
+    for (const std::string& file : state.detectedIfpFiles) {
+        const std::string stem = SkinStem(file);
+        const bool standardModel = std::any_of(catalog.begin(), catalog.end(),
+            [&](const SkinCatalogEntry& skin) { return EqualsIgnoreCase(skin.model, stem); });
+        if (standardModel) continue;
+        if (!ContainsIgnoreCase(stem, search) && !ContainsIgnoreCase(file, search)) continue;
+        ++customCount;
+        if (customShown >= 40) continue;
+
+        ImGui::Spacing();
+        const std::string cardId = "custom-ifp-" + std::to_string(customShown) + "-" + stem;
+        if (DrawCard(cardId.c_str(), stem.c_str(),
+                     T("Custom IFP profile · no standard skin ID mapping",
+                       "Profil IFP kustom · tidak memiliki ID skin standar"),
+                     T("IFP READY", "IFP TERSEDIA"),
+                     EqualsIgnoreCase(state.selectedSkin, stem), ImVec2(-1.0f, 72.0f))) {
+            state.selectedSkin = stem;
+            if (callbacks.onSkinSelected) callbacks.onSkinSelected(stem);
+        }
+        ++customShown;
+    }
+    if (customCount > 0) {
+        ImGui::Spacing();
+        char customLabel[80];
+        std::snprintf(customLabel, sizeof(customLabel),
+                      T("%d CUSTOM IFP PROFILES", "%d PROFIL IFP KUSTOM"), customCount);
+        silta::Badge(customLabel, {.variant = silta::Variant::secondary});
+        if (customCount > customShown) {
+            ImGui::Spacing();
+            DrawInfoCard("custom-ifp-more",
+                T("More custom profiles detected", "Masih ada profil kustom lainnya"),
+                T("Use a more specific filename search to narrow the list.",
+                  "Gunakan pencarian nama file yang lebih spesifik untuk menyaring daftar."),
+                T("LIST LIMITED", "DAFTAR DIBATASI"), false);
+        }
+    }
 
 static void DrawToggleCard(const char* id, const char* title, const char* detail,
                            bool& value, float width,
