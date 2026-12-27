@@ -1,4 +1,5 @@
 #include "SkinAnimMenu.h"
+#include "SkinCatalog.h"
 
 #include "imgui.h"
 #include "silta/silta.hpp"
@@ -51,6 +52,47 @@ static bool ContainsIgnoreCase(const std::string& value, const char* query) {
     std::transform(b.begin(), b.end(), b.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return a.find(b) != std::string::npos;
+}
+
+static bool EqualsIgnoreCase(const std::string& left, const std::string& right) {
+    if (left.size() != right.size()) return false;
+    for (size_t i = 0; i < left.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(left[i])) !=
+            std::tolower(static_cast<unsigned char>(right[i]))) return false;
+    }
+    return true;
+}
+
+static bool HasIfpForModel(const std::vector<std::string>& files, const std::string& model) {
+    for (const std::string& file : files) {
+        if (EqualsIgnoreCase(SkinStem(file), model)) return true;
+    }
+    return false;
+}
+
+static bool DrawSkinCatalogCard(const char* id, const char* title, const char* subtitle,
+                                bool available, bool selected) {
+    bool pressed = false;
+    if (auto card = silta::Card({.width = silta::fill, .id = id})) {
+        {
+            auto header = silta::CardHeader();
+            silta::CardTitle(title ? title : "");
+            if (subtitle && subtitle[0]) silta::CardDescription(subtitle);
+        }
+        {
+            auto content = silta::CardContent({.gap = 10.0f});
+            silta::Badge(available ? T("IFP AVAILABLE", "IFP TERSEDIA")
+                                   : T("IFP NOT AVAILABLE", "IFP TIDAK TERSEDIA"), {
+                .variant = available ? silta::Variant::primary : silta::Variant::secondary
+            });
+            pressed = silta::Button(selected ? T("Selected", "Dipilih") : T("Select skin", "Pilih skin"), {
+                .variant = selected ? silta::Variant::secondary : silta::Variant::outline,
+                .size = silta::Size::lg,
+                .width = silta::fill
+            });
+        }
+    }
+    return pressed;
 }
 
 // Silta-based touch-friendly card. The action remains a large explicit button
@@ -108,12 +150,17 @@ static void DrawPageHeading(const char* title, const char* detail) {
 static void DrawSkinManager(SkinAnimMenuState& state,
                             const SkinAnimMenuCallbacks& callbacks) {
     static char search[96] = {};
+    static std::string previousSearch;
+    static int visibleLimit = 40;
+
     DrawPageHeading(T("Choose a skin profile", "Pilih profil skin"),
-                    T("Search by IFP filename or skin ID", "Cari berdasarkan nama file IFP atau ID skin"));
+                    T("Search by skin ID or model name. Every standard GTA SA skin is listed.",
+                      "Cari berdasarkan ID skin atau nama model. Semua skin standar GTA SA ditampilkan."));
 
     static bool showSearchKeyboard = false;
     silta::Input("##SkinSearch", search, sizeof(search), {
-        .placeholder = T("Type skin ID or IFP name...", "Ketik ID skin atau nama IFP..."),
+        .placeholder = T("Type ID or model name (e.g. 91 / WFYRI)...",
+                         "Ketik ID atau nama model (contoh: 91 / WFYRI)..."),
         .width = silta::fill
     });
     if (ImGui::IsItemActivated()) showSearchKeyboard = true;
@@ -177,61 +224,109 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             .variant = silta::Variant::outline, .size = silta::Size::md, .width = actionWidth
         })) search[0] = '\0';
     }
+
+    if (previousSearch != search) {
+        previousSearch = search;
+        visibleLimit = 40;
+    }
     ImGui::Spacing();
 
-    const std::string selected = state.selectedSkin.empty()
-        ? T("No profile selected", "Belum ada profil dipilih")
-        : state.selectedSkin;
-    const bool selectedFound = std::any_of(state.detectedIfpFiles.begin(),
-        state.detectedIfpFiles.end(), [&](const std::string& file) {
-            return SkinStem(file) == state.selectedSkin;
-        });
+    const auto& catalog = GetSkinCatalog();
+    int availableCount = 0;
+    for (const auto& skin : catalog) {
+        if (HasIfpForModel(state.detectedIfpFiles, skin.model)) ++availableCount;
+    }
 
-    DrawInfoCard("selected-profile", selected.c_str(),
-                 T("Currently selected skin animation profile", "Profil animasi skin yang sedang dipilih"),
-                 selectedFound ? T("IFP READY", "IFP TERSEDIA")
-                               : T("NOT IN SCAN", "TIDAK DITEMUKAN"),
+    const SkinCatalogEntry* selectedEntry = nullptr;
+    for (const auto& skin : catalog) {
+        if (EqualsIgnoreCase(skin.model, state.selectedSkin)) {
+            selectedEntry = &skin;
+            break;
+        }
+    }
+    const bool selectedFound = selectedEntry &&
+        HasIfpForModel(state.detectedIfpFiles, selectedEntry->model);
+    std::string selectedTitle = state.selectedSkin.empty()
+        ? T("No skin selected", "Belum ada skin dipilih")
+        : state.selectedSkin;
+    if (selectedEntry) selectedTitle = "#" + std::to_string(selectedEntry->id) + " · " + selectedEntry->model;
+
+    char selectedDetail[128];
+    if (selectedEntry) {
+        std::snprintf(selectedDetail, sizeof(selectedDetail),
+                      T("Skin model ID %d · profile selection is saved",
+                        "ID model skin %d · pilihan profil disimpan"), selectedEntry->id);
+    } else {
+        std::snprintf(selectedDetail, sizeof(selectedDetail), "%s",
+                      T("Selected animation profile", "Profil animasi yang dipilih"));
+    }
+    DrawInfoCard("selected-profile", selectedTitle.c_str(), selectedDetail,
+                 selectedFound ? T("IFP AVAILABLE", "IFP TERSEDIA")
+                               : (selectedEntry ? T("IFP NOT AVAILABLE", "IFP TIDAK TERSEDIA")
+                                                : T("NOT IN CATALOG", "TIDAK ADA DI KATALOG")),
                  selectedFound);
 
     ImGui::Spacing();
-    char profileCount[64];
-    std::snprintf(profileCount, sizeof(profileCount),
-                  T("%zu IFP FILES FOUND", "%zu FILE IFP DITEMUKAN"),
-                  state.detectedIfpFiles.size());
-    silta::Badge(profileCount, {.variant = silta::Variant::secondary});
+    char countLabel[96];
+    std::snprintf(countLabel, sizeof(countLabel),
+                  T("%d / %zu SKINS HAVE MATCHING IFP FILES",
+                    "%d / %zu SKIN MEMILIKI FILE IFP YANG COCOK"),
+                  availableCount, catalog.size());
+    silta::Badge(countLabel, {.variant = silta::Variant::secondary});
     ImGui::Spacing();
 
-    {
-        if (state.detectedIfpFiles.empty()) {
-            DrawInfoCard("empty-profiles",
-                T("No IFP profiles detected", "Belum ada profil IFP"),
-                T("Place original .ifp files in the Animations folder. Prepared is reserved for processed copies.",
-                  "Letakkan file .ifp asli di folder Animations. Prepared khusus untuk salinan yang sudah diproses."),
-                T("WAITING FOR FILES", "MENUNGGU FILE"), false);
-        } else {
-            int shown = 0;
-            for (const std::string& file : state.detectedIfpFiles) {
-                const std::string stem = SkinStem(file);
-                if (!ContainsIgnoreCase(stem, search) &&
-                    !ContainsIgnoreCase(file, search)) continue;
+    if (state.detectedIfpFiles.empty()) {
+        DrawInfoCard("empty-profiles",
+            T("No IFP profiles detected", "Belum ada profil IFP"),
+            T("Place original .ifp files in the Animations folder. All catalogue skins remain searchable.",
+              "Letakkan file .ifp asli di folder Animations. Semua skin di katalog tetap bisa dicari."),
+            T("WAITING FOR FILES", "MENUNGGU FILE"), false);
+        ImGui::Spacing();
+    }
 
-                const bool selectedCard = state.selectedSkin == stem;
-                const std::string cardId = file + "#" + std::to_string(shown);
-                const char* subtitle = T("Custom animation profile", "Profil animasi kustom");
-                if (DrawCard(cardId.c_str(), stem.c_str(), subtitle,
-                             T("IFP READY", "TERSEDIA"), selectedCard,
-                             ImVec2(-1.0f, 72.0f))) {
-                    state.selectedSkin = stem;
-                    if (callbacks.onSkinSelected) callbacks.onSkinSelected(stem);
-                }
-                ImGui::Spacing();
-                ++shown;
-            }
-            if (shown == 0)
-                DrawInfoCard("no-search-match",
-                    T("No matching profile", "Profil tidak ditemukan"),
-                    T("Try another skin ID or profile name.", "Coba ID skin atau nama profil lain."),
-                    T("NO RESULTS", "TIDAK ADA HASIL"), false);
+    int matchCount = 0;
+    int shown = 0;
+    for (const auto& skin : catalog) {
+        const std::string idText = std::to_string(skin.id);
+        if (!ContainsIgnoreCase(skin.model, search) &&
+            !ContainsIgnoreCase(idText, search)) continue;
+        ++matchCount;
+        if (shown >= visibleLimit) continue;
+
+        char title[96];
+        std::snprintf(title, sizeof(title), "#%d  ·  %s", skin.id, skin.model.c_str());
+        char subtitle[96];
+        std::snprintf(subtitle, sizeof(subtitle), "%s",
+                      T("GTA San Andreas skin model", "Model skin GTA San Andreas"));
+        const bool available = HasIfpForModel(state.detectedIfpFiles, skin.model);
+        const bool selected = EqualsIgnoreCase(state.selectedSkin, skin.model);
+        const std::string cardId = "skin-catalog-" + std::to_string(skin.id);
+        if (DrawSkinCatalogCard(cardId.c_str(), title, subtitle, available, selected)) {
+            state.selectedSkin = skin.model;
+            if (callbacks.onSkinSelected) callbacks.onSkinSelected(skin.model);
+        }
+        ImGui::Spacing();
+        ++shown;
+    }
+
+    if (matchCount == 0) {
+        DrawInfoCard("no-search-match",
+            T("No matching skin", "Skin tidak ditemukan"),
+            T("Try a different skin ID or model name.", "Coba ID skin atau nama model lain."),
+            T("NO RESULTS", "TIDAK ADA HASIL"), false);
+    } else {
+        char resultLabel[80];
+        std::snprintf(resultLabel, sizeof(resultLabel),
+                      T("SHOWING %d OF %d MATCHES", "MENAMPILKAN %d DARI %d HASIL"),
+                      shown, matchCount);
+        silta::Badge(resultLabel, {.variant = silta::Variant::secondary});
+        if (matchCount > shown) {
+            ImGui::Spacing();
+            if (silta::Button(T("Show 40 more skins", "Tampilkan 40 skin lagi"), {
+                .variant = silta::Variant::outline,
+                .size = silta::Size::lg,
+                .width = silta::fill
+            })) visibleLimit += 40;
         }
     }
 }
