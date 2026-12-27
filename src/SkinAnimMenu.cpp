@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cmath>
 #include <string>
+#include <cctype>
 
 namespace damz::ui {
 namespace {
@@ -55,6 +56,65 @@ static void SectionLabel(const char* label, const char* detail = nullptr) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", detail);
     }
+}
+
+
+static std::string SkinStem(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    const size_t begin = slash == std::string::npos ? 0 : slash + 1;
+    const size_t dot = path.find_last_of('.');
+    return path.substr(begin, dot == std::string::npos || dot < begin ? std::string::npos : dot - begin);
+}
+
+static bool ContainsIgnoreCase(const std::string& value, const char* query) {
+    if (!query || !query[0]) return true;
+    std::string a = value;
+    std::string b = query;
+    std::transform(a.begin(), a.end(), a.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(b.begin(), b.end(), b.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return a.find(b) != std::string::npos;
+}
+
+static void DrawSkinManager(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
+    static char search[96] = {};
+    SectionLabel(T("SKIN MANAGER", "PENGELOLA SKIN"),
+                 T("Choose an IFP profile", "Pilih profil IFP"));
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint("##SkinSearch", T("Search skin ID or name...", "Cari ID atau nama skin..."),
+                             search, sizeof(search));
+    ImGui::Spacing();
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 9.0f);
+    if (ImGui::BeginChild("##SkinManagerList", ImVec2(0.0f, 0.0f), true)) {
+        if (state.detectedIfpFiles.empty()) {
+            ImGui::TextDisabled("%s", T("No IFP files detected. Put matching files in Animations or Prepared.",
+                                       "Belum ada file IFP. Letakkan file yang cocok di Animations atau Prepared."));
+        } else {
+            int shown = 0;
+            for (const std::string& file : state.detectedIfpFiles) {
+                const std::string stem = SkinStem(file);
+                if (!ContainsIgnoreCase(stem, search) && !ContainsIgnoreCase(file, search)) continue;
+                ++shown;
+                const bool selected = state.selectedSkin == stem;
+                ImGui::PushID(file.c_str());
+                if (ImGui::Selectable(stem.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick,
+                                      ImVec2(0.0f, 42.0f))) {
+                    state.selectedSkin = stem;
+                    if (callbacks.onSkinSelected) callbacks.onSkinSelected(stem);
+                }
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.62f, 1.0f), "%s",
+                                   T("IFP AVAILABLE", "IFP TERSEDIA"));
+                ImGui::TextDisabled("%s", file.c_str());
+                ImGui::PopID();
+                ImGui::Separator();
+            }
+            if (shown == 0)
+                ImGui::TextDisabled("%s", T("No matching skin profile.", "Profil skin tidak ditemukan."));
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
 }
 
 static void DrawModules(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
@@ -253,13 +313,16 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
         if (ImGui::Begin(T("SKIN ANIMATION", "ANIMASI SKIN"), &state.menuOpen, flags)) {
             const float settingsWidth = ImGui::GetFrameHeight();
             const float saveWidth = ImGui::CalcTextSize(T("Save", "Simpan")).x + 28.0f;
-            const float navWidth = std::max(0.0f, ImGui::GetContentRegionAvail().x - settingsWidth - saveWidth - 28.0f);
-            const float moduleWidth = std::max(76.0f, navWidth * 0.52f);
-            const float cacheWidth = std::max(66.0f, navWidth - moduleWidth - 6.0f);
+            const float navWidth = std::max(0.0f, ImGui::GetContentRegionAvail().x - settingsWidth - saveWidth - 34.0f);
+            const float skinWidth = navWidth * 0.38f;
+            const float moduleWidth = navWidth * 0.36f;
+            const float cacheWidth = std::max(42.0f, navWidth - skinWidth - moduleWidth - 12.0f);
             static int activePage = 0;
-            if (ImGui::Button(T("Modules", "Modul"), ImVec2(moduleWidth, ImGui::GetFrameHeight()))) activePage = 0;
-            ImGui::SameLine(0.0f, 6.0f);
-            if (ImGui::Button("Cache", ImVec2(cacheWidth, ImGui::GetFrameHeight()))) activePage = 1;
+            if (ImGui::Button(T("Skin", "Skin"), ImVec2(skinWidth, ImGui::GetFrameHeight()))) activePage = 0;
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button(T("Modules", "Modul"), ImVec2(moduleWidth, ImGui::GetFrameHeight()))) activePage = 1;
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("Cache", ImVec2(cacheWidth, ImGui::GetFrameHeight()))) activePage = 2;
             ImGui::SameLine(0.0f, 8.0f);
             if (DrawSettingsButton()) ImGui::OpenPopup("##DamzLanguageSettings");
             ImGui::SameLine(0.0f, 6.0f);
@@ -301,7 +364,8 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::Spacing();
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
             if (ImGui::BeginChild("##SkinAnimPageContent", ImVec2(0.0f, 0.0f), false)) {
-                if (activePage == 0) DrawModules(state, callbacks);
+                if (activePage == 0) DrawSkinManager(state, callbacks);
+                else if (activePage == 1) DrawModules(state, callbacks);
                 else DrawCache(state, callbacks);
             }
             ImGui::EndChild();
