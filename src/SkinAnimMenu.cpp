@@ -247,14 +247,14 @@ static void DrawCache(SkinAnimMenuState& state) {
                     T("Overview of files detected by the plugin", "Ringkasan file yang terdeteksi plugin"));
 
     const std::string count = std::to_string(state.cacheFileCount);
-    DrawCard("cache-count", T("PREPARED FILES", "FILE PREPARED"),
-             count.c_str(), T("Processed animation files", "File animasi hasil proses"),
-             false, ImVec2(-1.0f, 68.0f));
+    DrawInfoCard("cache-count", T("PREPARED FILES", "FILE PREPARED"),
+                 count.c_str(), T("Processed animation files", "File animasi hasil proses"),
+                 state.cacheFileCount > 0);
     ImGui::Spacing();
     const std::string bytes = FormatBytes(state.cacheTotalBytes);
-    DrawCard("cache-size", T("CACHE SIZE", "UKURAN CACHE"),
-             bytes.c_str(), T("Total processed file size", "Total ukuran file hasil proses"),
-             false, ImVec2(-1.0f, 68.0f));
+    DrawInfoCard("cache-size", T("CACHE SIZE", "UKURAN CACHE"),
+                 bytes.c_str(), T("Total processed file size", "Total ukuran file hasil proses"),
+                 state.cacheTotalBytes > 0);
 
     ImGui::Spacing();
     char detectedCount[64];
