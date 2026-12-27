@@ -29,14 +29,13 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           base = Path(".deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui")
           shared_h = base / "imgui_shared.h"
           shared_cpp = base / "imgui_shared.cpp"
           backend = base / "imgui_impl_renderware.cpp"
 
-          # Isolate this plugin's touch coordinator. A different plugin must not
-          # silently become the sole owner of our input hook.
           h = shared_h.read_text()
           old_name = 'inline constexpr char interfaceName[] = "AML.RenderWare.ImGui.v1";'
           new_name = 'inline constexpr char interfaceName[] = "AML.RenderWare.ImGui.DamzSkinAnimation.v1";'
@@ -44,26 +43,8 @@ jobs:
               raise SystemExit("Shared ImGui interface name anchor missing")
           shared_h.write_text(h.replace(old_name, new_name, 1))
 
-          # Keep routing UI touches as before, but also observe unclaimed
-          # touches. ImGui performs the fine-grained item hit test; the game
-          # still receives unclaimed touches, so the HUD remains pass-through.
           s = shared_cpp.read_text()
-          old_route = """    const bool consumed = captured[finger];
-              const auto entry =
-                  std::find_if(entries.begin(), entries.end(), [&](const Entry &e) { return e.id == owners[finger]; });
-              if (consumed && entry != entries.end() && entry->primary == finger && type >= 1 && type <= 4) {
-                  if (type == 3 && !entry->events.empty() && entry->events.back().type == 3)
-                      entry->events.back() = {type, finger, x, y};
-                  else
-                      entry->events.push_back({type, finger, x, y});
-              }
-              if (type == 1 || type == 4) {
-                  if (entry != entries.end() && entry->primary == finger)
-                      entry->primary = -1;
-                  captured[finger] = false;
-                  owners[finger] = 0;
-              }
-              return consumed;"""
+          old_route = re.compile(r"    const bool consumed = captured\\[finger\\];\\n.*?    return consumed;", re.S)
           new_route = """    const bool consumed = captured[finger];
               const auto entry =
                   std::find_if(entries.begin(), entries.end(), [&](const Entry &e) { return e.id == owners[finger]; });
@@ -75,8 +56,7 @@ jobs:
                           entry->events.push_back({type, finger, x, y});
                   } else if (!consumed && finger == 0) {
                       // Observe primary-finger taps even before a window rectangle
-                      // has been registered or when it is slightly out of bounds.
-                      // Do not consume them: the original game receives them too.
+                      // is registered. Do not consume them: the game receives them too.
                       for (auto &candidate : entries) {
                           if (candidate.primary >= 0 && candidate.primary != finger)
                               continue;
@@ -94,31 +74,40 @@ jobs:
                   owners[finger] = 0;
               }
               return consumed;"""
-          if s.count(old_route) != 1:
+          s, n = old_route.subn(lambda _: new_route, s, count=1)
+          if n != 1:
               raise SystemExit("Touch routing implementation anchor missing")
-          shared_cpp.write_text(s.replace(old_route, new_route, 1))
+          shared_cpp.write_text(s)
 
           b = backend.read_text()
-          old_frame = """    if (g_UserRenderCallback)
-              g_UserRenderCallback();
-              ImGui::EndFrame();"""
-          new_frame = """    if (g_UserRenderCallback)
-              g_UserRenderCallback();
-              // Render() finalizes draw data for this same frame; EndFrame()
-              // alone leaves GetDrawData() stale and desynchronizes visible UI/hitboxes.
-              ImGui::Render();"""
-          if b.count(old_frame) != 1:
+          frame_pattern = re.compile(
+              r"    if \\(g_UserRenderCallback\\)\\n        g_UserRenderCallback\\(\\);\\n    ImGui::EndFrame\\(\\);"
+          )
+          b, n = frame_pattern.subn(
+              "    if (g_UserRenderCallback)\\n"
+              "        g_UserRenderCallback();\\n"
+              "    // Render creates current-frame draw data; EndFrame alone leaves GetDrawData stale.\\n"
+              "    ImGui::Render();",
+              b, count=1
+          )
+          if n != 1:
               raise SystemExit("ImGui frame finalization anchor missing")
-          b = b.replace(old_frame, new_frame, 1)
 
-          old_hook = """void Hooked_AND_TouchEvent(int type, int finger, int x, int y) {
-              // shortcut: touch coordinates are taken as render pixels (true on tested devices); pass the view size as the
-              // last two arguments if a device renders at a different resolution than its screen.
-              if (!g_Coordinator.ProcessTouch(type, finger, static_cast<float>(x), static_cast<float>(y), 0, 0) &&
-                  orig_AND_TouchEvent)
-                  orig_AND_TouchEvent(type, finger, x, y);
-          }"""
-          new_hook = """void Hooked_AND_TouchEvent(int type, int finger, int x, int y) {
+          old_global = "uint32_t g_LastRenderTime = 0;"
+          new_global = (
+              "struct TouchWindowSize { uint32_t w; uint32_t h; };\\n"
+              "TouchWindowSize *g_pTouchWindowSize = nullptr;\\n\\n"
+              "uint32_t g_LastRenderTime = 0;"
+          )
+          if b.count(old_global) != 1:
+              raise SystemExit("Touch size global anchor missing")
+          b = b.replace(old_global, new_global, 1)
+
+          hook_pattern = re.compile(
+              r"void Hooked_AND_TouchEvent\\(int type, int finger, int x, int y\\) \\{.*?^\\}",
+              re.S | re.M
+          )
+          hook_replacement = """void Hooked_AND_TouchEvent(int type, int finger, int x, int y) {
               // AND_TouchEvent coordinates use GTA's windowSize; ImGui rects use RsGlobal viewport pixels.
               const int touchWidth = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->w) : 0;
               const int touchHeight = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->h) : 0;
@@ -127,33 +116,22 @@ jobs:
                   orig_AND_TouchEvent)
                   orig_AND_TouchEvent(type, finger, x, y);
           }"""
-          # The previous patch step in older workflow builds had already added this
-          # window-size pointer; apply this replacement against that expected source.
-          if b.count(old_hook) != 1:
+          b, n = hook_pattern.subn(lambda _: hook_replacement, b, count=1)
+          if n != 1:
               raise SystemExit("Touch hook implementation anchor missing")
-          b = b.replace(old_hook, new_hook, 1)
 
-          old_global = "uint32_t g_LastRenderTime = 0;"
-          new_global = """struct TouchWindowSize { uint32_t w; uint32_t h; };
-          TouchWindowSize *g_pTouchWindowSize = nullptr;
-
-          uint32_t g_LastRenderTime = 0;"""
-          if b.count(old_global) != 1:
-              raise SystemExit("Touch size global anchor missing")
-          b = b.replace(old_global, new_global, 1)
-
-          old_install = """void InstallProviderHooks() {
-              void *pTouchSym = (void *)aml->GetSym(GetMainLibrary(), "_Z14AND_TouchEventiiii");
-          #ifndef AML64
-              if (!pTouchSym)
-                  pTouchSym = reinterpret_cast<void *>(GetMainLibraryAddress() + 0x2697C0);
-          #endif
-              if (pTouchSym) {
-                  aml->Hook(pTouchSym, reinterpret_cast<void *>(&Hooked_AND_TouchEvent),
-                            reinterpret_cast<void **>(&orig_AND_TouchEvent));
-              }"""
-          new_install = """void InstallProviderHooks() {
-              g_pTouchWindowSize = reinterpret_cast<TouchWindowSize *>(aml->GetSym(GetMainLibrary(), "windowSize"));
+          touch_block = re.compile(
+              r'    void \\*pTouchSym = \\(void \\*\\)aml->GetSym\\(GetMainLibrary\\(\\), "_Z14AND_TouchEventiiii"\\);\\n'
+              r'#ifndef AML64\\n'
+              r'    if \\(!pTouchSym\\)\\n'
+              r'        pTouchSym = reinterpret_cast<void \\*>\\(GetMainLibraryAddress\\(\\) \\+ 0x2697C0\\);\\n'
+              r'#endif\\n'
+              r'    if \\(pTouchSym\\) \\{\\n'
+              r'        aml->Hook\\(pTouchSym, reinterpret_cast<void \\*>\\(&Hooked_AND_TouchEvent\\),\\n'
+              r'                  reinterpret_cast<void \\*\\*>\\(&orig_AND_TouchEvent\\)\\);\\n'
+              r'    }'
+          )
+          touch_install = """    g_pTouchWindowSize = reinterpret_cast<TouchWindowSize *>(aml->GetSym(GetMainLibrary(), "windowSize"));
               if (g_pTouchWindowSize)
                   logger->Info("ImGui/RW: GTA touch windowSize resolved at %p", g_pTouchWindowSize);
               else
@@ -172,17 +150,18 @@ jobs:
               } else {
                   logger->Info("ImGui/RW: AND_TouchEvent hook installed at %p", pTouchSym);
               }"""
-          if b.count(old_install) != 1:
+          b, n = touch_block.subn(lambda _: touch_install, b, count=1)
+          if n != 1:
               raise SystemExit("Touch hook installation anchor missing")
-          backend.write_text(b.replace(old_install, new_install, 1))
-          print("Patched unique touch coordinator, pass-through touch delivery, frame render, and hook diagnostics.")
+          backend.write_text(b)
+          print("Patched touch delivery, ImGui Render(), unique coordinator, and hook diagnostics.")
           PY
       - name: Test touch routing regression
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror \
-            -I.deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui \
-            tests/imgui_touch_routing_test.cpp \
-            .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp \
+          g++ -std=c++17 -Wall -Wextra -Werror \\
+            -I.deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui \\
+            tests/imgui_touch_routing_test.cpp \\
+            .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp \\
             -o imgui_touch_routing_test
           ./imgui_touch_routing_test
       - name: Install Android NDK
