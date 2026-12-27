@@ -56,10 +56,10 @@ static bool ContainsIgnoreCase(const std::string& value, const char* query) {
 static bool DrawCard(const char* id, const char* title, const char* subtitle,
                      const char* status, bool active, ImVec2 size) {
     ImGui::PushID(id);
-    const ImVec4 normal = active ? ImVec4(0.075f, 0.30f, 0.28f, 1.0f)
-                                 : ImVec4(0.065f, 0.105f, 0.14f, 0.98f);
-    const ImVec4 hover = active ? ImVec4(0.09f, 0.38f, 0.34f, 1.0f)
-                                : ImVec4(0.095f, 0.17f, 0.21f, 1.0f);
+    const ImVec4 normal = active ? ImVec4(0.19f, 0.13f, 0.27f, 1.0f)
+                                 : ImVec4(0.075f, 0.075f, 0.09f, 1.0f);
+    const ImVec4 hover = active ? ImVec4(0.25f, 0.17f, 0.35f, 1.0f)
+                                : ImVec4(0.13f, 0.12f, 0.15f, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, normal);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12f, 0.43f, 0.39f, 1.0f));
@@ -71,8 +71,8 @@ static bool DrawCard(const char* id, const char* title, const char* subtitle,
 
     const ImU32 titleColor = ImGui::GetColorU32(ImGuiCol_Text);
     const ImU32 subColor = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const ImU32 accentColor = ImGui::GetColorU32(active ? ImVec4(0.35f, 0.95f, 0.78f, 1.0f)
-                                                         : ImVec4(0.27f, 0.46f, 0.53f, 1.0f));
+    const ImU32 accentColor = ImGui::GetColorU32(active ? ImVec4(0.72f, 0.56f, 0.98f, 1.0f)
+                                                         : ImVec4(0.43f, 0.39f, 0.50f, 1.0f));
     draw->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 10.0f),
                         ImVec2(p.x + 4.0f, q.y - 10.0f), accentColor, 2.0f);
     // Keep text inside a predictable left column and reserve the right edge for status.
@@ -130,7 +130,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             return SkinStem(file) == state.selectedSkin;
         });
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.16f, 0.17f, 0.92f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.105f, 0.09f, 0.13f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 13.0f);
     if (ImGui::BeginChild("##SelectedProfileCard", ImVec2(0.0f, 72.0f), true,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
@@ -222,7 +222,7 @@ static void DrawModules(SkinAnimMenuState& state,
 
     ImGui::Spacing();
     ImGui::TextDisabled("%s", T("LIVE PLAYER STATUS", "STATUS KARAKTER"));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.09f, 0.12f, 0.92f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.075f, 0.075f, 0.09f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
     if (ImGui::BeginChild("##LivePlayerInfo", ImVec2(0.0f, 104.0f), true)) {
         ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
@@ -416,6 +416,9 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     const float scale = std::clamp(state.uiScale, 0.85f, 1.20f);
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     static ImVec2 previousDisplay(0.0f, 0.0f);
+    static int activePage = 0;
+    static int activeSubPage = 0;
+
     if (previousDisplay.x > 0.0f && previousDisplay.y > 0.0f &&
         (previousDisplay.x != display.x || previousDisplay.y != display.y)) {
         ImGui::GetIO().AddMouseButtonEvent(0, false);
@@ -426,96 +429,163 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     previousDisplay = display;
 
     if (state.menuOpen) {
-        const float width = std::max(300.0f, std::min(display.x * 0.94f, 760.0f * scale));
-        const float height = std::max(260.0f, std::min(display.y * 0.90f, 720.0f * scale));
-        ImGui::SetNextWindowPos(ImVec2((display.x-width)*0.5f,(display.y-height)*0.5f),ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);
-        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoSavedSettings|
-            ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoTitleBar;
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
-        ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.20f,.19f,.23f,1));
-        if (ImGui::Begin("##DamzSkinAnimationPanel",&state.menuOpen,flags)) {
-            const float sideW = std::clamp(width*0.235f,94.0f,158.0f);
-            const float gap=1.0f;
-            // Fixed left navigation rail; only the right-hand page body scrolls.
-            ImGui::BeginChild("##Sidebar",ImVec2(sideW,0),true,
-                ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::Dummy(ImVec2(0,3));
-            ImGui::TextColored(ImVec4(.70f,.48f,.98f,1), "●");
+        // Untitled UI settings-page composition: fixed vertical navigation,
+        // page header, horizontal section marker, and one scrollable content pane.
+        const float width = std::clamp(display.x * 0.94f, 480.0f, 1180.0f);
+        const float height = std::clamp(display.y * 0.92f, 300.0f, 900.0f);
+        ImGui::SetNextWindowPos(ImVec2((display.x - width) * 0.5f,
+                                       (display.y - height) * 0.5f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoTitleBar;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.21f, 0.25f, 1.0f));
+
+        if (ImGui::Begin("##DamzSkinAnimationPanel", &state.menuOpen, flags)) {
+            const float sideW = std::clamp(width * 0.205f, 176.0f, 232.0f);
+            const float gap = 1.0f;
+
+            // Fixed sidebar. Text-only navigation avoids missing-glyph '?' icons.
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.045f, 0.055f, 1.0f));
+            ImGui::BeginChild("##Sidebar", ImVec2(sideW, 0.0f), true,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            ImGui::SetCursorPos(ImVec2(18.0f, 20.0f));
+            ImGui::TextColored(ImVec4(0.75f, 0.61f, 1.0f, 1.0f), "DAMZ");
             ImGui::SameLine();
-            ImGui::TextUnformatted("ANIM");
-            ImGui::Separator();
+            ImGui::TextUnformatted("SKIN ANIMATION");
+            ImGui::SetCursorPosX(18.0f);
+            ImGui::TextDisabled("%s", T("WORKSPACE", "RUANG KERJA"));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 18.0f);
+            ImGui::SetCursorPosX(18.0f);
+            ImGui::TextDisabled("%s", T("MENU", "MENU"));
             ImGui::Spacing();
-            static int activePage=0;
-            const char* nav[4]={T("Skins","Skin"),T("Animations","Animasi"),T("File cache","Cache"),T("Settings","Pengaturan")};
-            const char* icons[4]={"◉","▶","▤","⚙"};
-            for(int i=0;i<4;++i) {
-                ImGui::PushID(i);
-                const bool selected=activePage==i;
-                ImGui::PushStyleColor(ImGuiCol_Button, selected?ImVec4(.34f,.21f,.48f,1):ImVec4(.07f,.07f,.08f,0));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.22f,.16f,.29f,1));
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,6);
-                if(ImGui::Button(icons[i],ImVec2(30,34))) activePage=i;
-                ImGui::SameLine();
-                if(ImGui::Button(nav[i],ImVec2(-1,34))) activePage=i;
-                ImGui::PopStyleVar(); ImGui::PopStyleColor(2); ImGui::PopID();
+
+            const char* nav[4] = {
+                T("Skin profiles", "Profil skin"),
+                T("Animations", "Animasi"),
+                T("File cache", "Cache file"),
+                T("Settings", "Pengaturan")
+            };
+            for (int i = 0; i < 4; ++i) {
+                ImGui::PushID(100 + i);
+                const bool selected = activePage == i;
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                    selected ? ImVec4(0.22f, 0.15f, 0.32f, 1.0f)
+                             : ImVec4(0.045f, 0.045f, 0.055f, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.14f, 0.12f, 0.17f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.28f, 0.19f, 0.40f, 1.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 13.0f));
+                if (ImGui::Button(nav[i], ImVec2(-1.0f, 48.0f))) {
+                    activePage = i;
+                    activeSubPage = 0;
+                }
+                ImGui::PopStyleVar(2);
+                ImGui::PopStyleColor(3);
+                ImGui::PopID();
                 ImGui::Spacing();
             }
-            ImGui::EndChild();
-            ImGui::SameLine(0,gap);
-            ImGui::BeginChild("##MainArea",ImVec2(0,0),false);
-            // Header stays fixed while the content pane below is the only scroll surface.
-            ImGui::BeginChild("##PageHeader",ImVec2(0,66),false,
-                ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
-            const char* pageTitle[4]={T("Skin profiles","Profil skin"),T("Animations","Animasi"),T("File cache","File cache"),T("Settings","Pengaturan")};
-            ImGui::SetCursorPos(ImVec2(15,9));
-            ImGui::Text("%s",pageTitle[activePage]);
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),ImGui::GetWindowWidth()-92));
-            if(ImGui::Button(T("Save","Simpan"),ImVec2(64,30))) if(callbacks.onSaveConfig) callbacks.onSaveConfig();
-            ImGui::SameLine();
-            if(ImGui::Button("X",ImVec2(27,30))) state.menuOpen=false;
-            ImGui::SetCursorPos(ImVec2(15,38));
-            ImGui::TextDisabled("%s",T("Damz Skin Animation control panel","Panel kontrol Damz Skin Animation"));
-            ImGui::EndChild();
-            // A single, non-interactive section tab mirrors the reference layout.
-            // Page navigation lives only in the left sidebar; this avoids duplicate controls.
-            const char* sectionTabs[4]={
-                T("My details","Profil skin"),
-                T("Controls","Kontrol"),
-                T("Inventory","Daftar file"),
-                T("Preferences","Preferensi")
-            };
-            ImGui::SetCursorPosX(12.0f);
-            const ImVec2 tabStart=ImGui::GetCursorScreenPos();
-            ImGui::TextUnformatted(sectionTabs[activePage]);
-            const ImVec2 tabEnd=ImGui::GetItemRectMax();
-            ImGui::GetWindowDrawList()->AddLine(
-                ImVec2(tabStart.x,tabEnd.y+8.0f),
-                ImVec2(tabEnd.x+12.0f,tabEnd.y+8.0f),
-                ImGui::GetColorU32(ImVec4(.78f,.68f,.98f,1.0f)),2.0f);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY()+14.0f);
-            ImGui::SetCursorPosX(10.0f);
+
+            ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - 62.0f));
+            ImGui::SetCursorPosX(18.0f);
             ImGui::Separator();
-            ImGui::PushID(activePage);
-            ImGui::BeginChild("##ScrollablePageContent",ImVec2(0,-1),false);
-            ImGui::SetCursorPosX(12);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY()+8);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(10,8));
-            if(activePage==0) DrawSkinManager(state,callbacks);
-            else if(activePage==1) DrawModules(state,callbacks);
-            else if(activePage==2) DrawCache(state);
-            else DrawSettings(state,callbacks);
+            ImGui::SetCursorPosX(18.0f);
+            ImGui::TextDisabled("v1.0  •  %s", T("ARM64", "ARM64"));
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+
+            ImGui::SameLine(0.0f, gap);
+            ImGui::BeginChild("##MainArea", ImVec2(0.0f, 0.0f), false,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+            const char* pageTitle[4] = {
+                T("Skin profiles", "Profil skin"),
+                T("Animation controls", "Kontrol animasi"),
+                T("File cache", "Cache file"),
+                T("Settings", "Pengaturan")
+            };
+            const char* pageDescription[4] = {
+                T("Manage skin-specific animation profiles.", "Kelola profil animasi untuk setiap skin."),
+                T("Choose which animation redirects are active.", "Atur jenis animasi yang diaktifkan."),
+                T("Review files detected by the plugin.", "Periksa file yang terdeteksi plugin."),
+                T("Manage your interface and file preferences.", "Atur tampilan dan preferensi file.")
+            };
+
+            // Fixed page header with clear title and explicit actions.
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.035f, 0.043f, 1.0f));
+            ImGui::BeginChild("##PageHeader", ImVec2(0.0f, 92.0f), false,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            ImGui::SetCursorPos(ImVec2(24.0f, 15.0f));
+            ImGui::Text("%s", pageTitle[activePage]);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - 124.0f));
+            if (ImGui::Button(T("Save changes", "Simpan"), ImVec2(92.0f, 34.0f))) {
+                if (callbacks.onSaveConfig) callbacks.onSaveConfig();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("X", ImVec2(34.0f, 34.0f))) state.menuOpen = false;
+            ImGui::SetCursorPos(ImVec2(24.0f, 49.0f));
+            ImGui::TextDisabled("%s", pageDescription[activePage]);
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+
+            // Horizontal tabs follow the settings-page pattern. These are
+            // contextual section labels, not a second copy of sidebar navigation.
+            const char* sectionTitle[4] = {
+                T("Profiles", "Profil"),
+                T("Controls", "Kontrol"),
+                T("Overview", "Ringkasan"),
+                T("Preferences", "Preferensi")
+            };
+            const char* sectionHint[4] = {
+                T("PROFILE MANAGEMENT", "PENGELOLAAN PROFIL"),
+                T("ANIMATION MODULES", "MODUL ANIMASI"),
+                T("FILE INFORMATION", "INFORMASI FILE"),
+                T("GENERAL OPTIONS", "PENGATURAN UMUM")
+            };
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.035f, 0.043f, 1.0f));
+            ImGui::BeginChild("##SectionTabs", ImVec2(0.0f, 62.0f), false,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            ImGui::SetCursorPos(ImVec2(24.0f, 13.0f));
+            ImGui::TextUnformatted(sectionTitle[activePage]);
+            const ImVec2 tabMin = ImGui::GetItemRectMin();
+            const ImVec2 tabMax = ImGui::GetItemRectMax();
+            ImGui::GetWindowDrawList()->AddLine(
+                ImVec2(tabMin.x, tabMax.y + 11.0f),
+                ImVec2(tabMax.x + 18.0f, tabMax.y + 11.0f),
+                ImGui::GetColorU32(ImVec4(0.72f, 0.55f, 0.98f, 1.0f)), 2.5f);
+            ImGui::SetCursorPos(ImVec2(std::max(tabMax.x + 42.0f, 210.0f), 17.0f));
+            ImGui::TextDisabled("%s", sectionHint[activePage]);
+            ImGui::SetCursorPos(ImVec2(24.0f, 50.0f));
+            ImGui::Separator();
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+
+            // The only scrollable surface in the window.
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.055f, 0.065f, 1.0f));
+            ImGui::BeginChild("##ScrollablePageContent", ImVec2(0.0f, 0.0f), true,
+                ImGuiWindowFlags_AlwaysVerticalScrollbar);
+            ImGui::SetCursorPosX(24.0f);
+            ImGui::SetCursorPosY(20.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+            if (activePage == 0) DrawSkinManager(state, callbacks);
+            else if (activePage == 1) DrawModules(state, callbacks);
+            else if (activePage == 2) DrawCache(state);
+            else DrawSettings(state, callbacks);
             ImGui::PopStyleVar();
             ImGui::EndChild();
-            ImGui::PopID();
+            ImGui::PopStyleColor();
+
             ImGui::EndChild();
         }
         ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
-    DrawFloatingButton(state,scale);
+
+    DrawFloatingButton(state, scale);
 }
 
 } // namespace damz::ui
