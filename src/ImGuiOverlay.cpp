@@ -84,7 +84,7 @@ static void WriteUiLog(const char* fmt, ...) {
     for (const char* path : kUiLogPaths) {
         FILE* file = std::fopen(path, "a");
         if (file) {
-            std::fprintf(file, "[%s] %s\\n", timestamp, msg);
+            std::fprintf(file, "[%s] %s\n", timestamp, msg);
             std::fclose(file);
             break;
         }
