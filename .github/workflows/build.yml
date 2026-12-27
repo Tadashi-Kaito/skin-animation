@@ -25,6 +25,62 @@ jobs:
           test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.cpp
           test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp
           test -f .deps/gtasa-android-plugins-base/plugin-sdk/game_sa/engine/MobileMenu.h
+      - name: Correct Your-Wm touch coordinates for GTA view size
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path(".deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.cpp")
+          source = path.read_text()
+
+          old_global = "uint32_t g_LastRenderTime = 0;"
+          new_global = """struct TouchWindowSize { uint32_t w; uint32_t h; };
+          TouchWindowSize *g_pTouchWindowSize = nullptr;
+
+          uint32_t g_LastRenderTime = 0;"""
+          if source.count(old_global) != 1:
+              raise SystemExit("Expected RenderWare backend global anchor was not found")
+          source = source.replace(old_global, new_global, 1)
+
+          old_hook = """void Hooked_AND_TouchEvent(int type, int finger, int x, int y) {
+              // shortcut: touch coordinates are taken as render pixels (true on tested devices); pass the view size as the
+              // last two arguments if a device renders at a different resolution than its screen.
+              if (!g_Coordinator.ProcessTouch(type, finger, static_cast<float>(x), static_cast<float>(y), 0, 0) &&
+                  orig_AND_TouchEvent)
+                  orig_AND_TouchEvent(type, finger, x, y);
+          }"""
+          new_hook = """void Hooked_AND_TouchEvent(int type, int finger, int x, int y) {
+              // AND_TouchEvent coordinates use GTA's windowSize, while ImGui renders in RsGlobal dimensions.
+              // Convert to the active RenderWare viewport before hit-testing client rectangles.
+              const int touchWidth = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->w) : 0;
+              const int touchHeight = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->h) : 0;
+              if (!g_Coordinator.ProcessTouch(type, finger, static_cast<float>(x), static_cast<float>(y),
+                                              touchWidth, touchHeight) &&
+                  orig_AND_TouchEvent)
+                  orig_AND_TouchEvent(type, finger, x, y);
+          }"""
+          if source.count(old_hook) != 1:
+              raise SystemExit("Expected touch hook implementation was not found")
+          source = source.replace(old_hook, new_hook, 1)
+
+          old_install = """void InstallProviderHooks() {
+              void *pTouchSym = (void *)aml->GetSym(GetMainLibrary(), "_Z14AND_TouchEventiiii");"""
+          new_install = """void InstallProviderHooks() {
+              g_pTouchWindowSize = reinterpret_cast<TouchWindowSize *>(aml->GetSym(GetMainLibrary(), "windowSize"));
+              if (g_pTouchWindowSize)
+                  logger->Info("ImGui/RW: touch coordinate source windowSize=%ux%u",
+                               g_pTouchWindowSize->w, g_pTouchWindowSize->h);
+              else
+                  logger->Error("ImGui/RW: windowSize symbol missing; touch scaling unavailable");
+
+              void *pTouchSym = (void *)aml->GetSym(GetMainLibrary(), "_Z14AND_TouchEventiiii");"""
+          if source.count(old_install) != 1:
+              raise SystemExit("Expected provider hook installation anchor was not found")
+          source = source.replace(old_install, new_install, 1)
+
+          path.write_text(source)
+          print("Patched Your-Wm touch coordinates using GTA windowSize.")
+          PY
       - name: Install Android NDK
         uses: nttld/setup-ndk@v1
         with:
