@@ -1224,18 +1224,26 @@ static void HookedGameProcess() {
     }
 
     ProcessPendingUnloads(false);
-    if (!g_findPlayerPed) return;
+    if (!g_findPlayerPed) {
+        damz::ui::SetOverlayGameSessionActive(false);
+        return;
+    }
 
     // This call is made from the game's own process loop, not OnModLoad.
     // Observe the returned player pointer using guarded, mapping-checked field reads.
     void* player = g_findPlayerPed(-1);
     if (!player) {
+        damz::ui::SetOverlayGameSessionActive(false);
         if (!g_loggedNullPlayer) {
             WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: FindPlayerPed(-1) currently returns null; waiting for player initialization.");
             g_loggedNullPlayer = true;
         }
         return;
     }
+
+    // Keep the floating control available even if the model-info table cannot
+    // be resolved; skin/model inspection is independent of UI visibility.
+    damz::ui::SetOverlayGameSessionActive(true);
 
     if (player != g_lastObservedPlayer) {
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: local player pointer is available at %p; guarded model-index observation is starting.", player);
