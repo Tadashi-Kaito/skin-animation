@@ -300,7 +300,6 @@ struct PendingBlockUnload {
     unsigned int remainingFrames;
 };
 static std::vector<PendingBlockUnload> g_pendingUnloads;
-static constexpr unsigned int kUnloadDelayFrames = 180u; // ~3s@60fps / ~6s@30fps before freeing old block
 static void* g_lastVerifiedPlayerClump = nullptr;
 static void* g_originalBlendAnimationHier = nullptr;
 static void* g_originalBlendAnimationGroup = nullptr;
