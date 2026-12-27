@@ -428,8 +428,13 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     if (state.menuOpen) {
         // Untitled UI settings-page composition: fixed vertical navigation,
         // page header, horizontal section marker, and one scrollable content pane.
-        const float width = std::clamp(display.x * 0.94f, 480.0f, 1180.0f);
-        const float height = std::clamp(display.y * 0.92f, 300.0f, 900.0f);
+        // Keep the panel inside the actual game viewport, including compact
+        // phones and split-screen layouts. Never force a minimum wider than
+        // the available display area.
+        const float width = std::max(0.0f, std::min(display.x - 16.0f,
+            std::max(320.0f, display.x * 0.94f)));
+        const float height = std::max(0.0f, std::min(display.y - 16.0f,
+            std::max(240.0f, display.y * 0.92f)));
         ImGui::SetNextWindowPos(ImVec2((display.x - width) * 0.5f,
                                        (display.y - height) * 0.5f), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
@@ -441,7 +446,9 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.21f, 0.25f, 1.0f));
 
         if (ImGui::Begin("##DamzSkinAnimationPanel", &state.menuOpen, flags)) {
-            const float sideW = std::clamp(width * 0.205f, 176.0f, 232.0f);
+            // Shrink navigation before it crowds the page on narrow screens.
+            const float sideW = std::min(232.0f,
+                std::max(std::min(176.0f, width * 0.34f), width * 0.205f));
             const float gap = 1.0f;
 
             // Fixed sidebar. Text-only navigation avoids missing-glyph '?' icons.
@@ -528,8 +535,10 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::SetCursorPos(ImVec2(24.0f, 15.0f));
             silta::Badge(sectionTitle[activePage], {.variant = silta::Variant::primary});
-            ImGui::SetCursorPos(ImVec2(205.0f, 15.0f));
-            silta::Badge(sectionHint[activePage], {.variant = silta::Variant::secondary});
+            if (width > 700.0f) {
+                ImGui::SetCursorPos(ImVec2(205.0f, 15.0f));
+                silta::Badge(sectionHint[activePage], {.variant = silta::Variant::secondary});
+            }
             ImGui::SetCursorPos(ImVec2(24.0f, 50.0f));
             ImGui::Separator();
             ImGui::EndChild();
