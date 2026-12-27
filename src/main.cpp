@@ -834,23 +834,40 @@ static void CancelPendingUnload(const std::string& blockName) {
 
 static void ScheduleBlockUnload(const std::string& blockName, const std::string& modelName, int blockIndex) {
     if (blockName.empty() || blockName == "ped" || blockName == "PED") return;
-    if (!g_removeAnimBlockRef || !g_removeAnimBlock) {
-        WritePluginLog(ANDROID_LOG_WARN, "WARN",
-            "Auto-unload skipped for %s (%s): RemoveAnimBlock/RemoveAnimBlockRef symbol unavailable.",
-            modelName.c_str(), blockName.c_str());
-        return;
-    }
-    for (auto& entry : g_pendingUnloads) {
-        if (entry.blockName == blockName) {
-            entry.remainingFrames = kUnloadDelayFrames;
-            entry.blockIndex = blockIndex;
-            return;
-        }
-    }
-    g_pendingUnloads.push_back(PendingBlockUnload{blockName, modelName, blockIndex, kUnloadDelayFrames});
+
+    // CAnimBlendAssociation objects can outlive a player-model transition and
+    // retain pointers into a private IFP's hierarchy pool. A frame-count delay
+    // is not proof that those associations have been destroyed. Keep the block
+    // resident for this process; the pool-capacity preflight prevents unsafe
+    // additional loads. This deliberately favors memory safety over reclamation.
+    WritePluginLog(ANDROID_LOG_WARN, "WARN",
+        "Auto-unload suppressed for %s (block=%s, index=%d): live animation-association lifetime is not verifiable; retaining block memory.",
+        modelName.c_str(), blockName.c_str(), blockIndex);
+}
+
+static void DeactivateActiveCustomBlock(const char* reason, const char* nextModel) {
+    if (!g_activeCustomBlock && !g_activeHierarchyMap && !g_activeLocomotionMap) return;
+
+    const std::string oldModel = g_activeCustomModel;
+    const std::string oldBlock = g_activeCustomBlockName;
+    const int oldIndex = g_activeCustomBlockIndex;
+    const size_t mapped = g_activeHierarchyMap ? g_activeHierarchyMap->size() : 0u;
+
+    if (!oldBlock.empty())
+        ScheduleBlockUnload(oldBlock, oldModel, oldIndex);
+
+    g_activeCustomBlock = nullptr;
+    g_activeCustomBlockIndex = -1;
+    g_activeCustomBlockName.clear();
+    g_activeCustomModel.clear();
+    g_activeHierarchyMap = nullptr;
+    g_activeLocomotionMap = nullptr;
+
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
-        "Auto-unload scheduled for %s (block=%s, index=%d) in %u frames.",
-        modelName.c_str(), blockName.c_str(), blockIndex, kUnloadDelayFrames);
+        "Detached previous custom IFP before %s: model=%s, block=%s, mappedAnims=%zu; cached hierarchy data remains resident.",
+        reason ? reason : "model transition",
+        oldModel.c_str(), oldBlock.c_str(), mapped);
+    (void)nextModel;
 }
 
 static void EraseLoadedBlockRecord(const std::string& blockName) {
@@ -980,7 +997,7 @@ static void TryLoadPrivateIFP(
         return;
     }
     if (g_activeCustomBlock && !g_activeCustomBlockName.empty() && g_activeCustomBlockName != blockName) {
-        ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
+        DeactivateActiveCustomBlock("loading a different private IFP", modelName.c_str());
     }
     if (IsPrivateBlockLoaded(blockName)) {
         CancelPendingUnload(blockName);
@@ -1330,6 +1347,12 @@ static void ObservePlayerModel(void* player) {
 
     if (modelIndex == g_lastObservedModelIndex) return;
 
+    // A new model must never inherit the previous skin's redirect map. Detach
+    // it before file lookup/preflight, so missing or malformed target IFPs
+    // cleanly fall back to vanilla animations instead of leaving stale OFYRI
+    // or another previously active hierarchy mapped onto the new player.
+    DeactivateActiveCustomBlock("observing a different player model", nullptr);
+
     // Android 2.10 ARM64 layout: CPlaceable occupies 32 bytes, placing
     // CEntity::m_pRwObject at byte offset 32. This is pointer-only telemetry:
     // never inspect RenderWare internals or invoke animation functions here.
@@ -1392,18 +1415,8 @@ static void ObservePlayerModel(void* player) {
 
     const std::string ifpPath = g_skinResolver.ResolveIFP(g_lastObservedModelName);
     if (ifpPath.empty()) {
-        if (g_activeCustomBlock) {
-            WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                "Clearing active custom block (%s, mappedAnims=%zu) on switch to %s; falling back to vanilla animations.",
-                g_activeCustomModel.c_str(), g_activeHierarchyMap ? g_activeHierarchyMap->size() : 0u, modelName);
-            ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
-            g_activeCustomBlock = nullptr;
-            g_activeCustomBlockIndex = -1;
-            g_activeCustomBlockName.clear();
-            g_activeCustomModel.clear();
-            g_activeHierarchyMap = nullptr;
-            g_activeLocomotionMap = nullptr;
-        }
+        // Previous custom redirects were detached before model-name lookup.
+        // A model without a matching IFP therefore remains fully vanilla.
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
     } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO", "Matching animation file found for %s: %s; starting read-only IFP preflight.", modelName, ifpPath.c_str());
@@ -1599,14 +1612,7 @@ static void HookedGameProcess() {
         damz::ui::SetOverlayGameSessionActive(false);
         if (g_lastObservedPlayer) {
             WritePluginLog(ANDROID_LOG_INFO, "INFO", "Player ped became unavailable; resetting player-bound animation state for a world/session transition.");
-            if (g_activeCustomBlock && !g_activeCustomBlockName.empty())
-                ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
-            g_activeCustomBlock = nullptr;
-            g_activeCustomBlockIndex = -1;
-            g_activeCustomBlockName.clear();
-            g_activeCustomModel.clear();
-            g_activeHierarchyMap = nullptr;
-            g_activeLocomotionMap = nullptr;
+            DeactivateActiveCustomBlock("player/world reset", nullptr);
             g_lastVerifiedPlayerClump = nullptr;
             g_lastObservedPlayer = nullptr;
             g_lastObservedModelIndex = -1;
