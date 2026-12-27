@@ -29,7 +29,6 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
           base = Path(".deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui")
           shared_h = base / "imgui_shared.h"
@@ -44,7 +43,12 @@ jobs:
           shared_h.write_text(h.replace(old_name, new_name, 1))
 
           s = shared_cpp.read_text()
-          old_route = re.compile(r"    const bool consumed = captured\\[finger\\];\\n.*?    return consumed;", re.S)
+          route_start = s.find("    const bool consumed = captured[finger];")
+          route_end_marker = "    return consumed;"
+          route_end = s.find(route_end_marker, route_start)
+          if route_start < 0 or route_end < 0:
+              raise SystemExit("Touch routing implementation anchor missing")
+          route_end += len(route_end_marker)
           new_route = """    const bool consumed = captured[finger];
               const auto entry =
                   std::find_if(entries.begin(), entries.end(), [&](const Entry &e) { return e.id == owners[finger]; });
@@ -74,39 +78,32 @@ jobs:
                   owners[finger] = 0;
               }
               return consumed;"""
-          s, n = old_route.subn(lambda _: new_route, s, count=1)
-          if n != 1:
-              raise SystemExit("Touch routing implementation anchor missing")
+          s = s[:route_start] + new_route + s[route_end:]
           shared_cpp.write_text(s)
 
           b = backend.read_text()
-          frame_pattern = re.compile(
-              r"    if \\(g_UserRenderCallback\\)\\n        g_UserRenderCallback\\(\\);\\n    ImGui::EndFrame\\(\\);"
-          )
-          b, n = frame_pattern.subn(
-              "    if (g_UserRenderCallback)\\n"
-              "        g_UserRenderCallback();\\n"
-              "    // Render creates current-frame draw data; EndFrame alone leaves GetDrawData stale.\\n"
-              "    ImGui::Render();",
-              b, count=1
-          )
-          if n != 1:
+          old_frame = "    if (g_UserRenderCallback)\n        g_UserRenderCallback();\n    ImGui::EndFrame();"
+          new_frame = ("    if (g_UserRenderCallback)\n"
+                       "        g_UserRenderCallback();\n"
+                       "    // Render creates current-frame draw data; EndFrame alone leaves GetDrawData stale.\n"
+                       "    ImGui::Render();")
+          if b.count(old_frame) != 1:
               raise SystemExit("ImGui frame finalization anchor missing")
+          b = b.replace(old_frame, new_frame, 1)
 
           old_global = "uint32_t g_LastRenderTime = 0;"
-          new_global = (
-              "struct TouchWindowSize { uint32_t w; uint32_t h; };\\n"
-              "TouchWindowSize *g_pTouchWindowSize = nullptr;\\n\\n"
-              "uint32_t g_LastRenderTime = 0;"
-          )
+          new_global = ("struct TouchWindowSize { uint32_t w; uint32_t h; };\n"
+                        "TouchWindowSize *g_pTouchWindowSize = nullptr;\n\n"
+                        "uint32_t g_LastRenderTime = 0;")
           if b.count(old_global) != 1:
               raise SystemExit("Touch size global anchor missing")
           b = b.replace(old_global, new_global, 1)
 
-          hook_pattern = re.compile(
-              r"void Hooked_AND_TouchEvent\\(int type, int finger, int x, int y\\) \\{.*?^\\}",
-              re.S | re.M
-          )
+          hook_start = b.find("void Hooked_AND_TouchEvent(")
+          hook_end = b.find("\n}\n", hook_start)
+          if hook_start < 0 or hook_end < 0:
+              raise SystemExit("Touch hook implementation anchor missing")
+          hook_end += 2
           hook_replacement = """void Hooked_AND_TouchEvent(int type, int finger, int x, int y) {
               // AND_TouchEvent coordinates use GTA's windowSize; ImGui rects use RsGlobal viewport pixels.
               const int touchWidth = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->w) : 0;
@@ -116,21 +113,14 @@ jobs:
                   orig_AND_TouchEvent)
                   orig_AND_TouchEvent(type, finger, x, y);
           }"""
-          b, n = hook_pattern.subn(lambda _: hook_replacement, b, count=1)
-          if n != 1:
-              raise SystemExit("Touch hook implementation anchor missing")
+          b = b[:hook_start] + hook_replacement + b[hook_end:]
 
-          touch_block = re.compile(
-              r'    void \\*pTouchSym = \\(void \\*\\)aml->GetSym\\(GetMainLibrary\\(\\), "_Z14AND_TouchEventiiii"\\);\\n'
-              r'#ifndef AML64\\n'
-              r'    if \\(!pTouchSym\\)\\n'
-              r'        pTouchSym = reinterpret_cast<void \\*>\\(GetMainLibraryAddress\\(\\) \\+ 0x2697C0\\);\\n'
-              r'#endif\\n'
-              r'    if \\(pTouchSym\\) \\{\\n'
-              r'        aml->Hook\\(pTouchSym, reinterpret_cast<void \\*>\\(&Hooked_AND_TouchEvent\\),\\n'
-              r'                  reinterpret_cast<void \\*\\*>\\(&orig_AND_TouchEvent\\)\\);\\n'
-              r'    }'
-          )
+          touch_start_marker = '    void *pTouchSym = (void *)aml->GetSym(GetMainLibrary(), "_Z14AND_TouchEventiiii");'
+          touch_start = b.find(touch_start_marker)
+          touch_end_marker = "\n\n    // Hook render loop"
+          touch_end = b.find(touch_end_marker, touch_start)
+          if touch_start < 0 or touch_end < 0:
+              raise SystemExit("Touch hook installation anchor missing")
           touch_install = """    g_pTouchWindowSize = reinterpret_cast<TouchWindowSize *>(aml->GetSym(GetMainLibrary(), "windowSize"));
               if (g_pTouchWindowSize)
                   logger->Info("ImGui/RW: GTA touch windowSize resolved at %p", g_pTouchWindowSize);
@@ -150,19 +140,13 @@ jobs:
               } else {
                   logger->Info("ImGui/RW: AND_TouchEvent hook installed at %p", pTouchSym);
               }"""
-          b, n = touch_block.subn(lambda _: touch_install, b, count=1)
-          if n != 1:
-              raise SystemExit("Touch hook installation anchor missing")
+          b = b[:touch_start] + touch_install + b[touch_end:]
           backend.write_text(b)
           print("Patched touch delivery, ImGui Render(), unique coordinator, and hook diagnostics.")
           PY
       - name: Test touch routing regression
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror \\
-            -I.deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui \\
-            tests/imgui_touch_routing_test.cpp \\
-            .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp \\
-            -o imgui_touch_routing_test
+          g++ -std=c++17 -Wall -Wextra -Werror -I.deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui tests/imgui_touch_routing_test.cpp .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp -o imgui_touch_routing_test
           ./imgui_touch_routing_test
       - name: Install Android NDK
         uses: nttld/setup-ndk@v1
