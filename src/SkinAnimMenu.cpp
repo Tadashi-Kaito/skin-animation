@@ -221,12 +221,19 @@ void SetInterfaceLanguage(int language) {
 
 void ApplyMaterialFlatTheme(float uiScale) {
     const float scale = std::clamp(uiScale, 0.85f, 1.20f);
+    ImGuiIO& io = ImGui::GetIO();
+    // Prefer Android's bundled Roboto family for a clean compact gaming UI.
+    // Fall back to ImGui's built-in font if the system font is unavailable.
+    if (io.Fonts && io.Fonts->Fonts.Size == 1) {
+        ImFont* roboto = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 18.0f * scale);
+        if (roboto) io.FontDefault = roboto;
+    }
     ImGuiStyle& style = ImGui::GetStyle();
     style.ScaleAllSizes(scale);
     style.Alpha = 1.0f;
-    style.WindowRounding = 15.0f;
-    style.ChildRounding = 11.0f;
-    style.FrameRounding = 8.0f;
+    style.WindowRounding = 17.0f;
+    style.ChildRounding = 12.0f;
+    style.FrameRounding = 9.0f;
     style.PopupRounding = 10.0f;
     style.ScrollbarRounding = 7.0f;
     style.GrabRounding = 7.0f;
@@ -244,8 +251,8 @@ void ApplyMaterialFlatTheme(float uiScale) {
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_Text] = ImVec4(0.93f, 0.95f, 0.99f, 1.0f);
     colors[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.57f, 0.67f, 1.0f);
-    colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.048f, 0.94f);
-    colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.090f, 0.125f, 0.42f);
+    colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.048f, 0.90f);
+    colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.090f, 0.125f, 0.52f);
     colors[ImGuiCol_PopupBg] = ImVec4(0.055f, 0.065f, 0.095f, 0.96f);
     colors[ImGuiCol_Border] = ImVec4(0.34f, 0.39f, 0.52f, 0.22f);
     colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
