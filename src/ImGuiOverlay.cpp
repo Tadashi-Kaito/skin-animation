@@ -60,6 +60,7 @@ static int g_uiLogLines = 0;
 
 static std::mutex g_touchMutex;
 static std::vector<QueuedTouch> g_touchQueue;
+static std::atomic<bool> g_gameSessionActive { false };
 static std::atomic<bool> g_isVisibleNow { false };
 static std::atomic<bool> g_wantCaptureMouse { false };
 static std::atomic<bool> g_capturedCurrentTouch { false };
@@ -132,9 +133,12 @@ static void ResolveGameStateSymbols() {
 }
 
 static bool IsActivelyInGame() {
-    if (!g_state || g_state->activeModelIndex < 0) {
+    // Showing the control must not depend on model-name resolution. The player
+    // pointer is a gameplay-session signal; modelIndex is only animation metadata.
+    if (!g_state || !g_gameSessionActive.load(std::memory_order_relaxed)) {
         g_hasTimerBaseline = false;
-        LogVisibilityTransition(false, "no_model");
+        g_timerEverAdvanced = false;
+        LogVisibilityTransition(false, "no_player");
         return false;
     }
 
@@ -306,6 +310,13 @@ static void FlushTouchQueueToImGui() {
 }
 
 } // namespace
+
+void SetOverlayGameSessionActive(bool active) {
+    const bool previous = g_gameSessionActive.exchange(active, std::memory_order_relaxed);
+    if (previous != active) {
+        WriteUiLog("Gameplay player availability -> %s.", active ? "active" : "inactive");
+    }
+}
 
 void InitializeOverlay(SkinAnimMenuState* state, const SkinAnimMenuCallbacks* callbacks) {
     g_state = state;
