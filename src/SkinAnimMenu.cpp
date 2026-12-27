@@ -2,7 +2,8 @@
 
 #include "imgui.h"
 #include <algorithm>
-#include <cstdio>\n#include <cmath>
+#include <cstdio>
+#include <cmath>
 #include <string>
 
 namespace damz::ui {
@@ -54,6 +55,70 @@ static void SectionLabel(const char* label, const char* detail = nullptr) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", detail);
     }
+}
+
+static void DrawModules(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
+    SectionLabel(T("ANIMATION SYSTEM", "SISTEM ANIMASI"), state.customActive ? T("ACTIVE", "AKTIF") : T("STANDBY", "SIAGA"));
+    bool changed = ImGui::Checkbox(T("Enable skin animation", "Aktifkan animasi skin"), &state.masterEnabled);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", state.customActive ? T("ACTIVE", "AKTIF") : T("WAITING", "MENUNGGU"));
+    if (changed) NotifySettingsChanged(callbacks);
+
+    ImGui::Spacing();
+    SectionLabel(T("LOCOMOTION CHANNELS", "JENIS GERAKAN"));
+    changed = false;
+    if (ImGui::BeginTable("##SkinAnimChannels", 2, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Walk", &state.redirectWalk);
+        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Run", &state.redirectRun);
+        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Sprint", &state.redirectSprint);
+        ImGui::TableNextColumn(); changed |= ImGui::Checkbox("Idle", &state.redirectIdle);
+        ImGui::EndTable();
+    }
+    if (changed) NotifySettingsChanged(callbacks);
+
+    ImGui::Spacing();
+    SectionLabel(T("DETECTED PLAYER", "KARAKTER TERDETEKSI"));
+    ImGui::Separator();
+    ImGui::Text(T("Model       %s", "Model       %s"), state.activeModelName.empty() ? "none" : state.activeModelName.c_str());
+    ImGui::Text(T("Model ID    %d", "ID Model    %d"), state.activeModelIndex);
+    ImGui::Text(T("IFP block   %s", "Blok IFP    %s"), state.activePrivateBlock.empty() ? "vanilla" : state.activePrivateBlock.c_str());
+    ImGui::Text(T("Mapped      %u animations", "Terpetakan  %u animasi"), state.activeMappedAnims);
+    if (!state.lastStatusMessage.empty()) {
+        ImGui::Spacing();
+        ImGui::TextWrapped("%s", state.lastStatusMessage.c_str());
+    }
+}
+
+static void DrawCache(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
+    bool changed = ImGui::Checkbox(T("Delete Prepared files after successful load", "Hapus file Prepared setelah berhasil dimuat"),
+                                   &state.autoDeletePreparedAfterLoad);
+    if (changed) NotifySettingsChanged(callbacks);
+
+    ImGui::Spacing();
+    SectionLabel(T("PREPARED CACHE", "CACHE PREPARED"));
+    const std::string total = FormatBytes(state.cacheTotalBytes);
+    ImGui::Text(T("Files: %u     Size: %s", "File: %u     Ukuran: %s"), state.cacheFileCount, total.c_str());
+
+    ImGui::Spacing();
+    if (ImGui::Button(T("Rescan IFP folder", "Pindai ulang folder IFP"), ImVec2(-1.0f, 38.0f))) {
+        if (callbacks.onRescanIfps) callbacks.onRescanIfps();
+    }
+    if (ImGui::Button(T("Clear Prepared cache", "Bersihkan cache Prepared"), ImVec2(-1.0f, 38.0f))) {
+        if (callbacks.onClearCache) callbacks.onClearCache();
+    }
+
+    ImGui::Spacing();
+    SectionLabel(T("ANIMATION FILES", "FILE ANIMASI"));
+    ImGui::SameLine();
+    ImGui::TextDisabled(T("%zu found", "%zu ditemukan"), state.detectedIfpFiles.size());
+    ImGui::BeginChild("##SkinAnimFileList", ImVec2(0.0f, 0.0f), true);
+    if (state.detectedIfpFiles.empty()) {
+        ImGui::TextDisabled("%s", T("No IFP files found in Animations.", "Tidak ada file IFP di folder Animations."));
+    } else {
+        for (const std::string& file : state.detectedIfpFiles)
+            ImGui::BulletText("%s", file.c_str());
+    }
+    ImGui::EndChild();
 }
 
 static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
