@@ -97,9 +97,11 @@ static void DrawInfoCard(const char* id, const char* title, const char* detail,
 }
 
 static void DrawPageHeading(const char* title, const char* detail) {
-    ImGui::TextUnformatted(title);
-    if (detail && detail[0]) ImGui::TextDisabled("%s", detail);
-    ImGui::Spacing();
+    if (auto card = silta::Card({.width = silta::fill, .id = "page-heading"})) {
+        auto header = silta::CardHeader();
+        silta::CardTitle(title ? title : "");
+        if (detail && detail[0]) silta::CardDescription(detail);
+    }
 }
 
 static void DrawSkinManager(SkinAnimMenuState& state,
@@ -535,8 +537,8 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
                 ImVec2(tabMin.x, tabMax.y + 11.0f),
                 ImVec2(tabMax.x + 18.0f, tabMax.y + 11.0f),
                 ImGui::GetColorU32(ImVec4(0.72f, 0.55f, 0.98f, 1.0f)), 2.5f);
-            ImGui::SetCursorPos(ImVec2(std::max(tabMax.x + 42.0f, 210.0f), 17.0f));
-            ImGui::TextDisabled("%s", sectionHint[activePage]);
+            ImGui::SetCursorPos(ImVec2(std::max(tabMax.x + 42.0f, 210.0f), 15.0f));
+            silta::Badge(sectionHint[activePage], {.variant = silta::Variant::secondary});
             ImGui::SetCursorPos(ImVec2(24.0f, 50.0f));
             ImGui::Separator();
             ImGui::EndChild();
