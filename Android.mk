@@ -44,5 +44,5 @@ LOCAL_SRC_FILES := \
     .deps/Silta/src/components/controls.cpp \
     .deps/Silta/src/components/panels.cpp \
     .deps/Silta/src/components/toast.cpp
-LOCAL_LDLIBS := -llog -landroid
+LOCAL_LDLIBS := -llog -landroid -lEGL
 include $(BUILD_SHARED_LIBRARY)
