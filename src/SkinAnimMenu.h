@@ -60,11 +60,13 @@ struct SkinAnimMenuCallbacks {
     std::function<void()> onClearCache;
     std::function<void()> onClearLog;
     std::function<void()> onSaveConfig;
+    std::function<void(int)> onLanguageChanged;
     std::function<void()> onSettingsChanged;
 };
 
 // Applies a minimalist dark Material Flat theme tuned for Android touchscreens.
 void ApplyMaterialFlatTheme(float uiScale = 1.0f);
+void SetInterfaceLanguage(int language);
 
 // Draws the floating toggle pill and (when open) the 3-tab DamzSkinAnimation menu.
 void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks);
