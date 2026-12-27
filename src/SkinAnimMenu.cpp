@@ -455,19 +455,14 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             for (int i = 0; i < 4; ++i) {
                 ImGui::PushID(100 + i);
                 const bool selected = activePage == i;
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                    selected ? ImVec4(0.22f, 0.15f, 0.32f, 1.0f)
-                             : ImVec4(0.045f, 0.045f, 0.055f, 0.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.14f, 0.12f, 0.17f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.28f, 0.19f, 0.40f, 1.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 13.0f));
-                if (ImGui::Button(nav[i], ImVec2(-1.0f, 48.0f))) {
+                if (silta::Button(nav[i], {
+                    .variant = selected ? silta::Variant::secondary : silta::Variant::outline,
+                    .size = silta::Size::lg,
+                    .width = silta::fill
+                })) {
                     activePage = i;
                     activeSubPage = 0;
                 }
-                ImGui::PopStyleVar(2);
-                ImGui::PopStyleColor(3);
                 ImGui::PopID();
                 ImGui::Spacing();
             }
@@ -505,11 +500,17 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::Text("%s", pageTitle[activePage]);
             ImGui::SameLine();
             ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - 124.0f));
-            if (ImGui::Button(T("Save changes", "Simpan"), ImVec2(92.0f, 34.0f))) {
+            if (silta::Button(T("Save", "Simpan"), {
+                .variant = silta::Variant::primary,
+                .size = silta::Size::lg
+            })) {
                 if (callbacks.onSaveConfig) callbacks.onSaveConfig();
             }
             ImGui::SameLine();
-            if (ImGui::Button("X", ImVec2(34.0f, 34.0f))) state.menuOpen = false;
+            if (silta::Button(T("Close", "Tutup"), {
+                .variant = silta::Variant::outline,
+                .size = silta::Size::lg
+            })) state.menuOpen = false;
             ImGui::SetCursorPos(ImVec2(24.0f, 49.0f));
             ImGui::TextDisabled("%s", pageDescription[activePage]);
             ImGui::EndChild();
