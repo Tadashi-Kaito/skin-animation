@@ -134,14 +134,44 @@ static void ResolveGameStateSymbols() {
 }
 
 static bool IsActivelyInGame() {
-    // TEMPORARY DEBUG MODE: keep the overlay visible whenever the plugin UI
-    // has been initialized. No player, pause, radar, or timer checks are
-    // allowed to hide it until stable rendering is confirmed on-device.
     if (!g_state) {
         LogVisibilityTransition(false, "ui_not_initialized");
         return false;
     }
-    LogVisibilityTransition(true, "forced_visible_debug");
+
+    // The floating control belongs to live gameplay only. A valid local player
+    // is required, so it never appears on the front-end/main menu while the
+    // plugin is initialized. Pause flags are debounced because Android may
+    // briefly toggle them during radar/touch transitions.
+    if (!g_gameSessionActive.load(std::memory_order_relaxed)) {
+        g_pauseStateInitialized = false;
+        LogVisibilityTransition(false, "no_gameplay_session");
+        return false;
+    }
+
+    const bool pauseNow =
+        (g_userPause && *g_userPause != 0) ||
+        (g_codePause && *g_codePause != 0);
+
+    const auto now = std::chrono::steady_clock::now();
+    if (!g_pauseStateInitialized) {
+        g_pauseStateInitialized = true;
+        g_pauseCandidate = pauseNow;
+        g_pauseCandidateSince = now;
+    } else if (pauseNow != g_pauseCandidate) {
+        g_pauseCandidate = pauseNow;
+        g_pauseCandidateSince = now;
+    }
+
+    const auto stableMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        now - g_pauseCandidateSince).count();
+
+    if (g_pauseCandidate && stableMs >= kPauseDebounceMs) {
+        LogVisibilityTransition(false, "pause_menu", stableMs);
+        return false;
+    }
+
+    LogVisibilityTransition(true, "gameplay", stableMs);
     return true;
 }
 
