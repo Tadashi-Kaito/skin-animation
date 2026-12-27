@@ -151,7 +151,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                         state.detectedIfpFiles.size());
     ImGui::Spacing();
 
-    if (ImGui::BeginChild("##SkinProfileGrid", ImVec2(0.0f, 0.0f), false)) {
+    {
         if (state.detectedIfpFiles.empty()) {
             ImGui::TextWrapped("%s", T(
                 "No IFP files detected yet. Keep original files in Animations; Prepared is used for processed files.",
@@ -180,7 +180,6 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                                            "Profil tidak ditemukan. Coba ID atau nama lain."));
         }
     }
-    ImGui::EndChild();
 }
 
 static void DrawToggleCard(const char* id, const char* title, const char* detail,
@@ -263,7 +262,7 @@ static void DrawCache(SkinAnimMenuState& state) {
                         state.detectedIfpFiles.size());
     ImGui::Spacing();
 
-    if (ImGui::BeginChild("##CacheFileList", ImVec2(0.0f, 0.0f), false)) {
+    {
         if (state.detectedIfpFiles.empty()) {
             ImGui::TextDisabled("%s", T("No IFP files found.", "Tidak ada file IFP ditemukan."));
         } else {
@@ -285,7 +284,6 @@ static void DrawCache(SkinAnimMenuState& state) {
             }
         }
     }
-    ImGui::EndChild();
 }
 
 static void DrawSettings(SkinAnimMenuState& state,
@@ -369,63 +367,54 @@ void ApplyMaterialFlatTheme(float uiScale) {
         ImFont* roboto = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 17.0f * scale);
         if (roboto) io.FontDefault = roboto;
     }
-
     ImGuiStyle& s = ImGui::GetStyle();
     s.ScaleAllSizes(scale);
     s.Alpha = 1.0f;
-    s.WindowRounding = 18.0f;
-    s.ChildRounding = 14.0f;
-    s.FrameRounding = 12.0f;
-    s.PopupRounding = 13.0f;
-    s.ScrollbarRounding = 9.0f;
-    s.GrabRounding = 9.0f;
-    s.WindowBorderSize = 1.0f;
-    s.ChildBorderSize = 1.0f;
-    s.FrameBorderSize = 0.0f;
-    s.WindowPadding = ImVec2(18.0f, 16.0f);
-    s.FramePadding = ImVec2(13.0f, 11.0f);
-    s.ItemSpacing = ImVec2(10.0f, 12.0f);
-    s.ItemInnerSpacing = ImVec2(9.0f, 8.0f);
-    s.ScrollbarSize = 8.0f;
-
+    s.WindowRounding = 13.0f; s.ChildRounding = 8.0f; s.FrameRounding = 7.0f;
+    s.PopupRounding = 8.0f; s.ScrollbarRounding = 5.0f; s.GrabRounding = 5.0f;
+    s.WindowBorderSize = 1.0f; s.ChildBorderSize = 1.0f; s.FrameBorderSize = 0.0f;
+    s.WindowPadding = ImVec2(12.0f, 11.0f);
+    s.FramePadding = ImVec2(10.0f, 9.0f);
+    s.ItemSpacing = ImVec2(8.0f, 9.0f);
+    s.ItemInnerSpacing = ImVec2(7.0f, 6.0f);
+    s.ScrollbarSize = 9.0f;
     ImVec4* c = s.Colors;
-    c[ImGuiCol_Text]                 = ImVec4(0.92f, 0.96f, 0.98f, 1.00f);
-    c[ImGuiCol_TextDisabled]         = ImVec4(0.53f, 0.63f, 0.69f, 1.00f);
-    c[ImGuiCol_WindowBg]             = ImVec4(0.025f, 0.045f, 0.070f, 0.97f);
-    c[ImGuiCol_ChildBg]              = ImVec4(0.055f, 0.085f, 0.120f, 0.78f);
-    c[ImGuiCol_PopupBg]              = ImVec4(0.035f, 0.060f, 0.090f, 0.98f);
-    c[ImGuiCol_Border]               = ImVec4(0.25f, 0.48f, 0.58f, 0.25f);
-    c[ImGuiCol_BorderShadow]         = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg]              = ImVec4(0.075f, 0.125f, 0.165f, 0.94f);
-    c[ImGuiCol_FrameBgHovered]       = ImVec4(0.10f, 0.20f, 0.25f, 1.00f);
-    c[ImGuiCol_FrameBgActive]        = ImVec4(0.10f, 0.25f, 0.30f, 1.00f);
-    c[ImGuiCol_CheckMark]            = ImVec4(0.28f, 0.88f, 0.76f, 1.00f);
-    c[ImGuiCol_SliderGrab]           = ImVec4(0.18f, 0.70f, 0.68f, 1.00f);
-    c[ImGuiCol_SliderGrabActive]     = ImVec4(0.32f, 0.94f, 0.82f, 1.00f);
-    c[ImGuiCol_Button]               = ImVec4(0.085f, 0.16f, 0.20f, 0.92f);
-    c[ImGuiCol_ButtonHovered]        = ImVec4(0.10f, 0.28f, 0.31f, 1.00f);
-    c[ImGuiCol_ButtonActive]         = ImVec4(0.12f, 0.38f, 0.39f, 1.00f);
-    c[ImGuiCol_Header]               = ImVec4(0.08f, 0.23f, 0.25f, 0.76f);
-    c[ImGuiCol_HeaderHovered]        = ImVec4(0.10f, 0.34f, 0.34f, 0.92f);
-    c[ImGuiCol_HeaderActive]         = ImVec4(0.12f, 0.42f, 0.40f, 1.00f);
-    c[ImGuiCol_Tab]                  = ImVec4(0.055f, 0.11f, 0.14f, 1.00f);
-    c[ImGuiCol_TabHovered]           = ImVec4(0.10f, 0.30f, 0.31f, 1.00f);
-    c[ImGuiCol_TabSelected]          = ImVec4(0.08f, 0.34f, 0.32f, 1.00f);
-    c[ImGuiCol_TabDimmed]            = ImVec4(0.045f, 0.085f, 0.11f, 1.00f);
-    c[ImGuiCol_TabDimmedSelected]    = ImVec4(0.07f, 0.22f, 0.22f, 1.00f);
-    c[ImGuiCol_Separator]            = ImVec4(0.25f, 0.48f, 0.58f, 0.22f);
-    c[ImGuiCol_SeparatorHovered]     = ImVec4(0.20f, 0.72f, 0.68f, 0.75f);
-    c[ImGuiCol_SeparatorActive]      = ImVec4(0.30f, 0.92f, 0.80f, 1.00f);
-    c[ImGuiCol_ScrollbarBg]          = ImVec4(0.015f, 0.03f, 0.045f, 0.30f);
-    c[ImGuiCol_ScrollbarGrab]        = ImVec4(0.16f, 0.32f, 0.36f, 0.70f);
-    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.20f, 0.52f, 0.53f, 0.90f);
-    c[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.25f, 0.72f, 0.67f, 1.00f);
+    c[ImGuiCol_Text] = ImVec4(.94f,.93f,.97f,1);
+    c[ImGuiCol_TextDisabled] = ImVec4(.48f,.47f,.53f,1);
+    c[ImGuiCol_WindowBg] = ImVec4(.025f,.025f,.03f,.99f);
+    c[ImGuiCol_ChildBg] = ImVec4(.045f,.045f,.052f,1);
+    c[ImGuiCol_PopupBg] = ImVec4(.035f,.035f,.045f,.99f);
+    c[ImGuiCol_Border] = ImVec4(.18f,.18f,.21f,.8f);
+    c[ImGuiCol_BorderShadow] = ImVec4(0,0,0,0);
+    c[ImGuiCol_FrameBg] = ImVec4(.09f,.09f,.105f,1);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(.14f,.12f,.17f,1);
+    c[ImGuiCol_FrameBgActive] = ImVec4(.19f,.15f,.24f,1);
+    c[ImGuiCol_CheckMark] = ImVec4(.68f,.43f,.98f,1);
+    c[ImGuiCol_SliderGrab] = ImVec4(.62f,.39f,.94f,1);
+    c[ImGuiCol_SliderGrabActive] = ImVec4(.76f,.58f,1,1);
+    c[ImGuiCol_Button] = ImVec4(.12f,.095f,.16f,1);
+    c[ImGuiCol_ButtonHovered] = ImVec4(.24f,.16f,.33f,1);
+    c[ImGuiCol_ButtonActive] = ImVec4(.36f,.22f,.49f,1);
+    c[ImGuiCol_Header] = ImVec4(.22f,.15f,.30f,1);
+    c[ImGuiCol_HeaderHovered] = ImVec4(.34f,.22f,.46f,1);
+    c[ImGuiCol_HeaderActive] = ImVec4(.43f,.27f,.59f,1);
+    c[ImGuiCol_Tab] = ImVec4(.07f,.07f,.085f,1);
+    c[ImGuiCol_TabHovered] = ImVec4(.32f,.21f,.44f,1);
+    c[ImGuiCol_TabSelected] = ImVec4(.28f,.18f,.39f,1);
+    c[ImGuiCol_TabDimmed] = ImVec4(.05f,.05f,.06f,1);
+    c[ImGuiCol_TabDimmedSelected] = ImVec4(.17f,.12f,.23f,1);
+    c[ImGuiCol_Separator] = ImVec4(.18f,.18f,.20f,1);
+    c[ImGuiCol_SeparatorHovered] = ImVec4(.60f,.39f,.82f,1);
+    c[ImGuiCol_SeparatorActive] = ImVec4(.72f,.49f,.96f,1);
+    c[ImGuiCol_ScrollbarBg] = ImVec4(.02f,.02f,.025f,.5f);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(.24f,.21f,.28f,1);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(.42f,.31f,.54f,1);
+    c[ImGuiCol_ScrollbarGrabActive] = ImVec4(.60f,.42f,.78f,1);
 }
 
 void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
     const float scale = std::clamp(state.uiScale, 0.85f, 1.20f);
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-
     static ImVec2 previousDisplay(0.0f, 0.0f);
     if (previousDisplay.x > 0.0f && previousDisplay.y > 0.0f &&
         (previousDisplay.x != display.x || previousDisplay.y != display.y)) {
@@ -437,117 +426,85 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     previousDisplay = display;
 
     if (state.menuOpen) {
-        const float width = std::max(280.0f, std::min(display.x * 0.93f, 620.0f * scale));
-        const float height = std::max(280.0f, std::min(display.y * 0.88f, 700.0f * scale));
-        ImGui::SetNextWindowPos(ImVec2((display.x - width) * 0.5f,
-                                       (display.y - height) * 0.5f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
-        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
-            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize |
-            ImGuiWindowFlags_NoTitleBar;
-
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 13.0f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.62f, 0.62f, 0.40f));
-        if (ImGui::Begin("##DamzSkinAnimationPanel", &state.menuOpen, flags)) {
-            static int activePage = 0;
-            const float contentWidth = ImGui::GetContentRegionAvail().x;
-
-            ImGui::TextColored(ImVec4(0.35f, 0.91f, 0.79f, 1.0f), "%s",
-                               T("SKIN ANIMATION", "ANIMASI SKIN"));
+        const float width = std::max(300.0f, std::min(display.x * 0.94f, 760.0f * scale));
+        const float height = std::max(260.0f, std::min(display.y * 0.90f, 720.0f * scale));
+        ImGui::SetNextWindowPos(ImVec2((display.x-width)*0.5f,(display.y-height)*0.5f),ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoSavedSettings|
+            ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoTitleBar;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
+        ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.20f,.19f,.23f,1));
+        if (ImGui::Begin("##DamzSkinAnimationPanel",&state.menuOpen,flags)) {
+            const float sideW = std::clamp(width*0.235f,94.0f,158.0f);
+            const float gap=1.0f;
+            // Fixed left navigation rail; only the right-hand page body scrolls.
+            ImGui::BeginChild("##Sidebar",ImVec2(sideW,0),true,
+                ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
+            ImGui::Dummy(ImVec2(0,3));
+            ImGui::TextColored(ImVec4(.70f,.48f,.98f,1), "●");
             ImGui::SameLine();
-            ImGui::TextDisabled("/ %s", T("MANAGER", "PENGELOLA"));
-            ImGui::SameLine(contentWidth - 25.0f);
-            if (ImGui::SmallButton("X")) state.menuOpen = false;
-            ImGui::TextDisabled("%s", T("Touch-friendly profile control center",
-                                        "Pusat kontrol profil yang ramah sentuhan"));
-
+            ImGui::TextUnformatted("ANIM");
+            ImGui::Separator();
             ImGui::Spacing();
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.15f, 0.17f, 0.92f));
-            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 13.0f);
-            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 70.0f), true,
-                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-                ImGui::TextDisabled("%s", T("CURRENT PLAYER", "KARAKTER SAAT INI"));
+            static int activePage=0;
+            const char* nav[4]={T("Skins","Skin"),T("Animations","Animasi"),T("File cache","Cache"),T("Settings","Pengaturan")};
+            const char* icons[4]={"◉","▶","▤","⚙"};
+            for(int i=0;i<4;++i) {
+                ImGui::PushID(i);
+                const bool selected=activePage==i;
+                ImGui::PushStyleColor(ImGuiCol_Button, selected?ImVec4(.34f,.21f,.48f,1):ImVec4(.07f,.07f,.08f,0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.22f,.16f,.29f,1));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,6);
+                if(ImGui::Button(icons[i],ImVec2(30,34))) activePage=i;
                 ImGui::SameLine();
-                ImGui::TextColored(state.customActive ? ImVec4(0.30f, 0.91f, 0.68f, 1.0f)
-                                                       : ImVec4(0.91f, 0.69f, 0.34f, 1.0f),
-                                   "%s", state.customActive ? T("ACTIVE", "AKTIF")
-                                                           : T("STANDBY", "SIAGA"));
-                ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
-                ImGui::SameLine();
-                ImGui::TextDisabled("ID %d  ·  %u %s", state.activeModelIndex,
-                                    state.activeMappedAnims, T("anims", "animasi"));
+                if(ImGui::Button(nav[i],ImVec2(-1,34))) activePage=i;
+                ImGui::PopStyleVar(); ImGui::PopStyleColor(2); ImGui::PopID();
+                ImGui::Spacing();
             }
             ImGui::EndChild();
-            ImGui::PopStyleVar();
+            ImGui::SameLine(0,gap);
+            ImGui::BeginChild("##MainArea",ImVec2(0,0),false);
+            // Header stays fixed while the content pane below is the only scroll surface.
+            ImGui::BeginChild("##PageHeader",ImVec2(0,66),false,
+                ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
+            const char* pageTitle[4]={T("Skin profiles","Profil skin"),T("Animations","Animasi"),T("File cache","File cache"),T("Settings","Pengaturan")};
+            ImGui::SetCursorPos(ImVec2(15,9));
+            ImGui::Text("%s",pageTitle[activePage]);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),ImGui::GetWindowWidth()-92));
+            if(ImGui::Button(T("Save","Simpan"),ImVec2(64,30))) if(callbacks.onSaveConfig) callbacks.onSaveConfig();
+            ImGui::SameLine();
+            if(ImGui::Button("X",ImVec2(27,30))) state.menuOpen=false;
+            ImGui::SetCursorPos(ImVec2(15,38));
+            ImGui::TextDisabled("%s",T("Damz Skin Animation control panel","Panel kontrol Damz Skin Animation"));
+            ImGui::EndChild();
+            ImGui::SetCursorPosX(12);
+            const char* tabs[4]={T("Profiles","Profil"),T("Controls","Kontrol"),T("Inventory","Daftar file"),T("Preferences","Preferensi")};
+            const char* tabLabel=tabs[activePage];
+            ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.82f,.65f,1,1));
+            ImGui::TextUnformatted(tabLabel);
             ImGui::PopStyleColor();
-
-            ImGui::Spacing();
-            // Four large section cards replace the old narrow text tabs.
-            const float navGap = 8.0f;
-            const float navWidth = (ImGui::GetContentRegionAvail().x - navGap) * 0.5f;
-            if (ImGui::BeginTable("##MainNavigation", 2,
-                                  ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
-                ImGui::TableNextColumn();
-                if (DrawCard("nav-skins", T("SKIN PROFILES", "PROFIL SKIN"),
-                             T("Search and choose IFP", "Cari dan pilih IFP"),
-                             activePage == 0 ? T("OPEN", "DIBUKA") : "",
-                             activePage == 0, ImVec2(navWidth, 54.0f))) activePage = 0;
-                ImGui::TableNextColumn();
-                if (DrawCard("nav-modules", T("ANIMATIONS", "ANIMASI"),
-                             T("Control movement types", "Atur jenis gerakan"),
-                             activePage == 1 ? T("OPEN", "DIBUKA") : "",
-                             activePage == 1, ImVec2(navWidth, 54.0f))) activePage = 1;
-                ImGui::TableNextColumn();
-                if (DrawCard("nav-cache", "FILE CACHE", T("View detected IFP files", "Lihat file IFP terdeteksi"),
-                             activePage == 2 ? T("OPEN", "DIBUKA") : "",
-                             activePage == 2, ImVec2(navWidth, 54.0f))) activePage = 2;
-                ImGui::TableNextColumn();
-                if (DrawCard("nav-settings", T("SETTINGS", "PENGATURAN"),
-                             T("Language and file options", "Bahasa dan opsi file"),
-                             activePage == 3 ? T("OPEN", "DIBUKA") : "",
-                             activePage == 3, ImVec2(navWidth, 54.0f))) activePage = 3;
-                ImGui::EndTable();
-            }
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            if (ImGui::BeginChild("##MainPageBody", ImVec2(0.0f, -51.0f), false)) {
-                if (activePage == 0) {
-                    DrawSkinManager(state, callbacks);
-                } else if (activePage == 1) {
-                    DrawModules(state, callbacks);
-                } else if (activePage == 2) {
-                    DrawCache(state);
-                } else {
-                    DrawSettings(state, callbacks);
-                }
-            }
-            ImGui::EndChild();
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-            const float saveWidth = 106.0f;
-            ImGui::TextDisabled("%s", T("CHANGES APPLY IMMEDIATELY", "PERUBAHAN LANGSUNG DITERAPKAN"));
             ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
-                ImGui::GetWindowContentRegionMax().x - saveWidth));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.42f, 0.37f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.13f, 0.52f, 0.45f, 1.0f));
-            if (ImGui::Button(T("SAVE", "SIMPAN"), ImVec2(saveWidth, 34.0f))) {
-                if (callbacks.onSaveConfig) callbacks.onSaveConfig();
-            }
-            ImGui::PopStyleColor(2);
+            ImGui::TextDisabled("   /   %s",pageTitle[activePage]);
+            ImGui::SetCursorPosX(12);
+            ImGui::Separator();
+            ImGui::BeginChild("##ScrollablePageContent",ImVec2(0,-1),false);
+            ImGui::SetCursorPosX(12);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY()+8);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(10,8));
+            if(activePage==0) DrawSkinManager(state,callbacks);
+            else if(activePage==1) DrawModules(state,callbacks);
+            else if(activePage==2) DrawCache(state);
+            else DrawSettings(state,callbacks);
+            ImGui::PopStyleVar();
+            ImGui::EndChild();
+            ImGui::EndChild();
         }
         ImGui::End();
         ImGui::PopStyleColor();
-        ImGui::PopStyleVar(2);
+        ImGui::PopStyleVar();
     }
-
-    DrawFloatingButton(state, scale);
+    DrawFloatingButton(state,scale);
 }
 
 } // namespace damz::ui
