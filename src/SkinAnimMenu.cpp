@@ -370,6 +370,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                 T("LIST LIMITED", "DAFTAR DIBATASI"), false);
         }
     }
+}
 
 static void DrawToggleCard(const char* id, const char* title, const char* detail,
                            bool& value, float width,
