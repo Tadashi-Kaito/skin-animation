@@ -65,9 +65,9 @@ bool HandleOverlayTouch(int, float, float) {
 // The backend destroys its ImGui context itself; allow the next game draw/init event
 // to recreate it instead of leaving our wrapper's initialized flag stale.
 void OnRenderWareBackendReset() {
+    // Keep the registered state/callback pointers; only the backend ImGui context
+    // was destroyed and will be recreated on the next draw/init event.
     g_initialized = false;
-    g_state = nullptr;
-    g_callbacks = {};
 }
 
 void ShutdownOverlay() {
