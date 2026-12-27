@@ -162,9 +162,29 @@ static void DrawDiagnostics(SkinAnimMenuState& state, const SkinAnimMenuCallback
     }
 }
 
+static void DrawRunnerGlyph(ImDrawList* draw, const ImVec2& center, float radius, ImU32 color) {
+    // Font-independent running-person glyph: head, torso, arms and legs.
+    const float k = radius / 18.0f;
+    const ImVec2 head(center.x + 4.0f*k, center.y - 11.0f*k);
+    draw->AddCircleFilled(head, 3.0f*k, color, 12);
+    const ImVec2 shoulder(center.x + 1.0f*k, center.y - 5.0f*k);
+    const ImVec2 hip(center.x - 2.0f*k, center.y + 3.0f*k);
+    draw->AddLine(shoulder, hip, color, 3.0f*k);
+    draw->AddLine(ImVec2(center.x, center.y - 3.0f*k),
+                  ImVec2(center.x + 10.0f*k, center.y - 7.0f*k), color, 2.7f*k);
+    draw->AddLine(ImVec2(center.x - 1.0f*k, center.y - 2.0f*k),
+                  ImVec2(center.x - 9.0f*k, center.y - 7.0f*k), color, 2.7f*k);
+    draw->AddLine(hip, ImVec2(center.x + 8.0f*k, center.y + 10.0f*k), color, 3.0f*k);
+    draw->AddLine(hip, ImVec2(center.x - 10.0f*k, center.y + 9.0f*k), color, 3.0f*k);
+    draw->AddLine(ImVec2(center.x + 8.0f*k, center.y + 10.0f*k),
+                  ImVec2(center.x + 13.0f*k, center.y + 10.0f*k), color, 2.5f*k);
+    draw->AddLine(ImVec2(center.x - 10.0f*k, center.y + 9.0f*k),
+                  ImVec2(center.x - 14.0f*k, center.y + 12.0f*k), color, 2.5f*k);
+}
+
 static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-    const float size = 52.0f * scale;
+    const float size = 54.0f * scale;
 
     state.toggleBtnX = std::clamp(state.toggleBtnX, 4.0f, std::max(4.0f, display.x - size - 4.0f));
     state.toggleBtnY = std::clamp(state.toggleBtnY, 4.0f, std::max(4.0f, display.y - size - 4.0f));
@@ -180,19 +200,21 @@ static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     if (ImGui::Begin("##DamzSkinAnimationButton", nullptr, flags)) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.085f, 0.12f, 0.82f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.19f, 0.28f, 0.94f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.25f, 0.29f, 0.46f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.095f, 0.15f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.13f, 0.19f, 0.31f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.29f, 0.48f, 1.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, size * 0.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 
-        const char* iconLabel = "🏃";
         ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-        ImGui::SetWindowFontScale(1.35f);
-        const bool clicked = ImGui::Button(iconLabel, ImVec2(size, size));
-        ImGui::SetWindowFontScale(1.0f);
-        ImGui::PopStyleVar();
+        const bool clicked = ImGui::Button("##DamzRunnerIcon", ImVec2(size, size));
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImU32 glyph = ImGui::GetColorU32(ImGuiCol_Text);
+        DrawRunnerGlyph(draw, center, size * 0.40f, glyph);
+
         const bool dragging = ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 5.0f);
         if (dragging) {
             const ImVec2 delta = ImGui::GetIO().MouseDelta;
@@ -208,7 +230,6 @@ static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
     ImGui::End();
     ImGui::PopStyleVar();
 }
-
 } // namespace
 
 void ApplyMaterialFlatTheme(float uiScale) {
@@ -226,10 +247,10 @@ void ApplyMaterialFlatTheme(float uiScale) {
     style.WindowBorderSize = 1.0f;
     style.ChildBorderSize = 1.0f;
     style.FrameBorderSize = 0.0f;
-    style.WindowPadding = ImVec2(12.0f, 11.0f);
-    style.FramePadding = ImVec2(9.0f, 6.0f);
-    style.ItemSpacing = ImVec2(8.0f, 6.0f);
-    style.ItemInnerSpacing = ImVec2(6.0f, 5.0f);
+    style.WindowPadding = ImVec2(15.0f, 13.0f);
+    style.FramePadding = ImVec2(10.0f, 7.0f);
+    style.ItemSpacing = ImVec2(9.0f, 8.0f);
+    style.ItemInnerSpacing = ImVec2(7.0f, 6.0f);
     style.IndentSpacing = 17.0f;
     style.ScrollbarSize = 8.0f;
 
@@ -303,30 +324,43 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 15.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
         if (ImGui::Begin(T("SKIN ANIMATION", "ANIMASI SKIN"), &state.menuOpen, flags)) {
-            // Compact top bar: settings gear + save. No branding subtitle.
-            const float gearWidth = ImGui::GetFrameHeight();
-            const float saveWidth = ImGui::CalcTextSize(T("SAVE", "SIMPAN")).x + 18.0f;
+            // Balanced action row: settings and save stay grouped on the right.
+            const float actionWidth = ImGui::GetFrameHeight() + ImGui::CalcTextSize(T("SAVE", "SIMPAN")).x + 34.0f;
             ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
-                ImGui::GetWindowWidth() - gearWidth - saveWidth - 44.0f));
+                ImGui::GetWindowWidth() - actionWidth - 28.0f));
             if (DrawSettingsButton()) ImGui::OpenPopup("##DamzLanguageSettings");
-            ImGui::SameLine();
-            if (ImGui::SmallButton(T("SAVE", "SIMPAN"))) {
+            ImGui::SameLine(0.0f, 8.0f);
+            if (ImGui::Button(T("Save", "Simpan"))) {
                 if (callbacks.onSaveConfig) callbacks.onSaveConfig();
             }
             if (ImGui::BeginPopup("##DamzLanguageSettings")) {
                 ImGui::TextUnformatted(T("Settings", "Pengaturan"));
                 ImGui::Separator();
-                ImGui::TextUnformatted(T("Language", "Bahasa"));
+                ImGui::TextDisabled("%s", T("Interface language", "Bahasa antarmuka"));
                 if (ImGui::Selectable("English", g_language == 0)) g_language = 0;
                 if (ImGui::Selectable("Bahasa Indonesia", g_language == 1)) g_language = 1;
                 ImGui::EndPopup();
             }
 
             ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::TextDisabled("PLAYER  %s   |   ID %d   |   %u MAPPED",
-                                state.activeModelName.empty() ? "none" : state.activeModelName.c_str(),
-                                state.activeModelIndex, state.activeMappedAnims);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.115f, 0.17f, 0.78f));
+            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 58.0f), true,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                ImGui::TextDisabled("%s", T("CURRENT PLAYER", "KARAKTER SAAT INI"));
+                ImGui::SameLine();
+                ImGui::TextUnformatted(state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("  |  ID %d  |  %u %s", state.activeModelIndex,
+                                    state.activeMappedAnims, T("mapped", "animasi"));
+                ImGui::SameLine();
+                ImGui::TextColored(state.customActive ? ImVec4(0.40f, 0.88f, 0.65f, 1.0f)
+                                                       : ImVec4(0.86f, 0.70f, 0.36f, 1.0f),
+                                   "%s", state.customActive ? T("ACTIVE", "AKTIF") : T("STANDBY", "SIAGA"));
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar();
             ImGui::Spacing();
             if (ImGui::BeginTabBar("##DamzSkinAnimTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
                 if (ImGui::BeginTabItem(T("Modules", "Modul"))) {
