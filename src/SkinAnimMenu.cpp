@@ -705,13 +705,12 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::Spacing();
 
             const bool compactNav = sideW < 150.0f;
-            const char* nav[4] = {
+            const char* nav[3] = {
                 compactNav ? T("Skins", "Skin") : T("Skin profiles", "Profil skin"),
                 compactNav ? T("Anim.", "Anim.") : T("Animations", "Animasi"),
-                compactNav ? T("Files", "File") : T("File cache", "Cache file"),
                 compactNav ? T("Config", "Atur") : T("Settings", "Pengaturan")
             };
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < 3; ++i) {
                 ImGui::PushID(100 + i);
                 const bool selected = activePage == i;
                 if (silta::Button(nav[i], {
@@ -761,16 +760,14 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
 
             // Horizontal tabs follow the settings-page pattern. These are
             // contextual section labels, not a second copy of sidebar navigation.
-            const char* sectionTitle[4] = {
+            const char* sectionTitle[3] = {
                 T("Profiles", "Profil"),
                 T("Controls", "Kontrol"),
-                T("Overview", "Ringkasan"),
                 T("Preferences", "Preferensi")
             };
-            const char* sectionHint[4] = {
+            const char* sectionHint[3] = {
                 T("PROFILE MANAGEMENT", "PENGELOLAAN PROFIL"),
                 T("ANIMATION MODULES", "MODUL ANIMASI"),
-                T("FILE INFORMATION", "INFORMASI FILE"),
                 T("GENERAL OPTIONS", "PENGATURAN UMUM")
             };
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.035f, 0.043f, 1.0f));
@@ -832,7 +829,6 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
             if (activePage == 0) DrawSkinManager(state, callbacks);
             else if (activePage == 1) DrawModules(state, callbacks);
-            else if (activePage == 2) DrawCache(state);
             else DrawSettings(state, callbacks);
             ImGui::PopStyleVar();
             ImGui::EndChild();
