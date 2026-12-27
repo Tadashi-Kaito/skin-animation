@@ -1,6 +1,7 @@
 #include "SkinAnimMenu.h"
 
 #include "imgui.h"
+#include "silta/silta.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -51,58 +52,31 @@ static bool ContainsIgnoreCase(const std::string& value, const char* query) {
     return a.find(b) != std::string::npos;
 }
 
-// Touch-first card button. The complete card is the hit target; text and status
-// are drawn separately so labels never shrink the tappable area.
+// Silta-based touch-friendly card. The action remains a large explicit button
+// so the tappable target is easy to hit on a phone screen.
 static bool DrawCard(const char* id, const char* title, const char* subtitle,
                      const char* status, bool active, ImVec2 size) {
-    ImGui::PushID(id);
-    const ImVec4 normal = active ? ImVec4(0.105f, 0.085f, 0.145f, 1.0f)
-                                 : ImVec4(0.075f, 0.075f, 0.09f, 1.0f);
-    const ImVec4 hover = active ? ImVec4(0.145f, 0.115f, 0.195f, 1.0f)
-                                : ImVec4(0.115f, 0.11f, 0.135f, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_Button, normal);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.14f, 0.24f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 10.0f));
-    const bool pressed = ImGui::Button("##row", size);
-    const ImVec2 p = ImGui::GetItemRectMin();
-    const ImVec2 q = ImGui::GetItemRectMax();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImU32 border = ImGui::GetColorU32(active
-        ? ImVec4(0.48f, 0.35f, 0.68f, 0.9f)
-        : ImVec4(0.19f, 0.19f, 0.23f, 1.0f));
-    draw->AddRect(p, q, border, 8.0f, 0, 1.0f);
-    if (active) {
-        draw->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 9.0f),
-                            ImVec2(p.x + 3.0f, q.y - 9.0f),
-                            ImGui::GetColorU32(ImVec4(0.70f, 0.53f, 0.96f, 1.0f)), 2.0f);
+    (void)size;
+    bool pressed = false;
+    if (auto card = silta::Card({.width = silta::fill, .id = id})) {
+        {
+            auto header = silta::CardHeader();
+            silta::CardTitle(title ? title : "");
+            if (subtitle && subtitle[0]) silta::CardDescription(subtitle);
+        }
+        {
+            auto content = silta::CardContent({.gap = 10.0f});
+            if (status && status[0]) {
+                silta::Badge(status, {.variant = active ? silta::Variant::primary
+                                                        : silta::Variant::secondary});
+            }
+            pressed = silta::Button(T("Select", "Pilih"), {
+                .variant = active ? silta::Variant::secondary : silta::Variant::outline,
+                .size = silta::Size::lg,
+                .width = silta::fill
+            });
+        }
     }
-    const float textRight = status && status[0] ? q.x - 110.0f : q.x - 12.0f;
-    draw->PushClipRect(ImVec2(p.x + 12.0f, p.y + 3.0f),
-                       ImVec2(textRight, q.y - 3.0f), true);
-    draw->AddText(ImVec2(p.x + 15.0f, p.y + 11.0f),
-                  ImGui::GetColorU32(ImGuiCol_Text), title ? title : "");
-    if (subtitle && subtitle[0]) {
-        draw->AddText(ImVec2(p.x + 15.0f, p.y + 35.0f),
-                      ImGui::GetColorU32(ImGuiCol_TextDisabled), subtitle);
-    }
-    draw->PopClipRect();
-    if (status && status[0]) {
-        const ImVec2 statusSize = ImGui::CalcTextSize(status);
-        const float pillW = statusSize.x + 18.0f;
-        const ImVec2 pillMin(q.x - pillW - 13.0f, p.y + (q.y - p.y - 25.0f) * 0.5f);
-        const ImVec2 pillMax(q.x - 13.0f, pillMin.y + 25.0f);
-        draw->AddRectFilled(pillMin, pillMax,
-            ImGui::GetColorU32(active ? ImVec4(0.22f, 0.16f, 0.31f, 1.0f)
-                                      : ImVec4(0.12f, 0.12f, 0.15f, 1.0f)), 6.0f);
-        draw->AddText(ImVec2(pillMin.x + 9.0f, pillMin.y + 5.0f),
-            ImGui::GetColorU32(active ? ImVec4(0.82f, 0.70f, 1.0f, 1.0f)
-                                      : ImVec4(0.65f, 0.64f, 0.70f, 1.0f)), status);
-    }
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(3);
-    ImGui::PopID();
     return pressed;
 }
 
@@ -118,12 +92,10 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     DrawPageHeading(T("Choose a skin profile", "Pilih profil skin"),
                     T("Search by IFP filename or skin ID", "Cari berdasarkan nama file IFP atau ID skin"));
 
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13.0f, 12.0f));
-    ImGui::InputTextWithHint("##SkinSearch",
-        T("Type skin ID or IFP name...", "Ketik ID skin atau nama IFP..."),
-        search, sizeof(search));
-    ImGui::PopStyleVar();
+    silta::Input("##SkinSearch", search, sizeof(search), {
+        .placeholder = T("Type skin ID or IFP name...", "Ketik ID skin atau nama IFP..."),
+        .width = silta::fill
+    });
     ImGui::Spacing();
 
     const std::string selected = state.selectedSkin.empty()
@@ -189,12 +161,20 @@ static void DrawSkinManager(SkinAnimMenuState& state,
 static void DrawToggleCard(const char* id, const char* title, const char* detail,
                            bool& value, float width,
                            const SkinAnimMenuCallbacks& callbacks) {
-    if (DrawCard(id, title, detail,
-                 value ? T("ON", "AKTIF") : T("OFF", "MATI"),
-                 value, ImVec2(width, 76.0f))) {
-        value = !value;
-        NotifySettingsChanged(callbacks);
+    (void)width;
+    bool changed = false;
+    if (auto card = silta::Card({.width = silta::fill, .id = id})) {
+        {
+            auto header = silta::CardHeader();
+            silta::CardTitle(title);
+            if (detail && detail[0]) silta::CardDescription(detail);
+        }
+        {
+            auto content = silta::CardContent();
+            changed = silta::Switch(T("Enable", "Aktifkan"), &value);
+        }
     }
+    if (changed) NotifySettingsChanged(callbacks);
 }
 
 static void DrawModules(SkinAnimMenuState& state,
@@ -570,7 +550,7 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             // The only scrollable surface in the window.
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.055f, 0.065f, 1.0f));
             ImGui::BeginChild("##ScrollablePageContent", ImVec2(0.0f, 0.0f), true,
-                ImGuiWindowFlags_AlwaysVerticalScrollbar);
+                ImGuiWindowFlags_NoScrollbar);
             ImGui::SetCursorPosX(24.0f);
             ImGui::SetCursorPosY(20.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
