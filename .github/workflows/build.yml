@@ -17,18 +17,21 @@ jobs:
           ./ifp_inspector_test
           g++ -std=c++17 -Wall -Wextra -Werror -Isrc tests/animation_pool_budget_test.cpp -o animation_pool_budget_test
           ./animation_pool_budget_test
-      - name: Fetch pinned Dear ImGui v1.91.8
+      - name: Fetch pinned RenderWare ImGui backend (Your-Wm base)
         run: |
-          git clone --depth 1 --branch v1.91.8 https://github.com/ocornut/imgui.git third_party/imgui
-          test -f third_party/imgui/imgui.h
-          test -f third_party/imgui/backends/imgui_impl_opengl3.cpp
+          mkdir -p .deps
+          git clone https://github.com/kudanilll/gtasa-android-plugins-base.git .deps/gtasa-android-plugins-base
+          git -C .deps/gtasa-android-plugins-base checkout --detach 9b0f47714f3206cbbb2ef5870f276c0fb21155f4
+          test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.cpp
+          test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp
+          test -f .deps/gtasa-android-plugins-base/plugin-sdk/game_sa/engine/MobileMenu.h
       - name: Install Android NDK
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r26d
           add-to-path: true
       - name: Verify inputs
-        run: test -f Android.mk && test -f Application.mk && test -f mod/amlmod.h
+        run: test -f Android.mk && test -f Application.mk && test -f mod/amlmod.h && test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.h
       - name: Build ARM64
         run: ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
       - name: Stage artifact
