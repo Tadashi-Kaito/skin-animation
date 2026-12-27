@@ -24,10 +24,10 @@ static bool IsGameplayActive() {
 }
 
 static void DrawFrame() {
-    if (!g_state || !IsGameplayActive()) {
-        if (g_state) g_state->menuOpen = false;
-        return;
-    }
+    if (!g_state) return;
+    // Keep the floating Anim control alive across Android activity teardown/re-entry.
+    // A stale pause flag must not suppress the only way to reopen the menu.
+    if (!IsGameplayActive()) g_state->menuOpen = false;
     DrawSkinAnimMenu(*g_state, g_callbacks);
 }
 } // namespace
