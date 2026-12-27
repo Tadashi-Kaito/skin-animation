@@ -69,10 +69,12 @@ static void DrawFloatingToggle(SkinAnimMenuState& state) {
     ImGui::PopStyleVar(2);
 }
 
-static void DrawMainTab(SkinAnimMenuState& state) {
+static void DrawMainTab(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
     ImGui::BeginChild("##MainCard", ImVec2(0.0f, 0.0f), true);
 
-    if (ImGui::Checkbox("Aktifkan Custom Anim (Master)", &state.masterEnabled) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
+    if (ImGui::Checkbox("Aktifkan Custom Anim (Master)", &state.masterEnabled) && callbacks.onSettingsChanged) {
+        callbacks.onSettingsChanged();
+    }
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -96,10 +98,18 @@ static void DrawMainTab(SkinAnimMenuState& state) {
     if (!state.masterEnabled) {
         ImGui::BeginDisabled();
     }
-    if (ImGui::Checkbox("Walk  (Jalan)", &state.redirectWalk) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
-    if (ImGui::Checkbox("Run   (Lari)", &state.redirectRun) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
-    if (ImGui::Checkbox("Sprint (Lari Cepat)", &state.redirectSprint) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
-    if (ImGui::Checkbox("Idle  (Diam)", &state.redirectIdle) && callbacks.onSettingsChanged) callbacks.onSettingsChanged();
+    if (ImGui::Checkbox("Walk  (Jalan)", &state.redirectWalk) && callbacks.onSettingsChanged) {
+        callbacks.onSettingsChanged();
+    }
+    if (ImGui::Checkbox("Run   (Lari)", &state.redirectRun) && callbacks.onSettingsChanged) {
+        callbacks.onSettingsChanged();
+    }
+    if (ImGui::Checkbox("Sprint (Lari Cepat)", &state.redirectSprint) && callbacks.onSettingsChanged) {
+        callbacks.onSettingsChanged();
+    }
+    if (ImGui::Checkbox("Idle  (Diam)", &state.redirectIdle) && callbacks.onSettingsChanged) {
+        callbacks.onSettingsChanged();
+    }
     if (!state.masterEnabled) {
         ImGui::EndDisabled();
     }
@@ -292,7 +302,7 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     if (ImGui::Begin("DamzSkinAnimation", &state.menuOpen, ImGuiWindowFlags_NoCollapse)) {
         if (ImGui::BeginTabBar("##SkinAnimTabs")) {
             if (ImGui::BeginTabItem("Utama")) {
-                DrawMainTab(state);
+                DrawMainTab(state, callbacks);
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Cache & IFP")) {
