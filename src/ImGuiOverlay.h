@@ -5,7 +5,7 @@
 
 namespace damz::ui {
 
-void InitializeOverlay(SkinAnimMenuState* state, const SkinAnimMenuCallbacks* callbacks);
+bool InitializeOverlay(SkinAnimMenuState* state, const SkinAnimMenuCallbacks* callbacks);
 void SetOverlayGameSessionActive(bool active);
 void RenderOverlayFrame(int viewportWidth, int viewportHeight);
 bool HandleOverlayTouch(int action, float x, float y);
