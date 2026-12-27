@@ -80,6 +80,22 @@ static bool DrawCard(const char* id, const char* title, const char* subtitle,
     return pressed;
 }
 
+static void DrawInfoCard(const char* id, const char* title, const char* detail,
+                          const char* status, bool active) {
+    if (auto card = silta::Card({.width = silta::fill, .id = id})) {
+        {
+            auto header = silta::CardHeader();
+            silta::CardTitle(title ? title : "");
+            if (detail && detail[0]) silta::CardDescription(detail);
+        }
+        if (status && status[0]) {
+            auto content = silta::CardContent();
+            silta::Badge(status, {.variant = active ? silta::Variant::primary
+                                                     : silta::Variant::secondary});
+        }
+    }
+}
+
 static void DrawPageHeading(const char* title, const char* detail) {
     ImGui::TextUnformatted(title);
     if (detail && detail[0]) ImGui::TextDisabled("%s", detail);
@@ -106,21 +122,11 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             return SkinStem(file) == state.selectedSkin;
         });
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.105f, 0.09f, 0.13f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 13.0f);
-    if (ImGui::BeginChild("##SelectedProfileCard", ImVec2(0.0f, 72.0f), true,
-                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::TextDisabled("%s", T("SELECTED PROFILE", "PROFIL TERPILIH"));
-        ImGui::SameLine();
-        ImGui::TextColored(selectedFound ? ImVec4(0.34f, 0.94f, 0.72f, 1.0f)
-                                         : ImVec4(0.92f, 0.70f, 0.34f, 1.0f),
-                           "%s", selectedFound ? T("IFP READY", "IFP TERSEDIA")
-                                               : T("NOT IN SCAN", "TIDAK DITEMUKAN"));
-        ImGui::Text("%s", selected.c_str());
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
+    DrawInfoCard("selected-profile", selected.c_str(),
+                 T("Currently selected skin animation profile", "Profil animasi skin yang sedang dipilih"),
+                 selectedFound ? T("IFP READY", "IFP TERSEDIA")
+                               : T("NOT IN SCAN", "TIDAK DITEMUKAN"),
+                 selectedFound);
 
     ImGui::Spacing();
     ImGui::TextDisabled(T("%zu IFP FILES FOUND", "%zu FILE IFP DITEMUKAN"),
@@ -206,20 +212,17 @@ static void DrawModules(SkinAnimMenuState& state,
 
     ImGui::Spacing();
     ImGui::TextDisabled("%s", T("LIVE PLAYER STATUS", "STATUS KARAKTER"));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.075f, 0.075f, 0.09f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
-    if (ImGui::BeginChild("##LivePlayerInfo", ImVec2(0.0f, 104.0f), true)) {
-        ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
-        ImGui::TextDisabled(T("Model ID: %d", "ID Model: %d"), state.activeModelIndex);
-        ImGui::TextDisabled(T("Active IFP block: %s",
-                              "Blok IFP aktif: %s"),
-                            state.activePrivateBlock.empty() ? "vanilla" : state.activePrivateBlock.c_str());
-        ImGui::TextDisabled(T("%u mapped animations", "%u animasi terpetakan"),
-                            state.activeMappedAnims);
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
+    char liveDetail[192];
+    std::snprintf(liveDetail, sizeof(liveDetail), "%s: %d  •  %s: %s",
+                  T("Model ID", "ID Model"), state.activeModelIndex,
+                  T("IFP block", "Blok IFP"),
+                  state.activePrivateBlock.empty() ? "vanilla" : state.activePrivateBlock.c_str());
+    char mappedStatus[64];
+    std::snprintf(mappedStatus, sizeof(mappedStatus), T("%u MAPPED ANIMATIONS", "%u ANIMASI TERPETAKAN"),
+                  state.activeMappedAnims);
+    DrawInfoCard("live-player-info",
+                 state.activeModelName.empty() ? "—" : state.activeModelName.c_str(),
+                 liveDetail, mappedStatus, state.activeMappedAnims > 0);
 
     if (!state.lastStatusMessage.empty()) {
         ImGui::Spacing();
@@ -252,18 +255,9 @@ static void DrawCache(SkinAnimMenuState& state) {
         } else {
             for (size_t i = 0; i < state.detectedIfpFiles.size(); ++i) {
                 const std::string stem = SkinStem(state.detectedIfpFiles[i]);
-                ImGui::PushID(static_cast<int>(i));
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.10f, 0.13f, 0.86f));
-                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 9.0f);
-                if (ImGui::BeginChild("##FileRow", ImVec2(0.0f, 52.0f), true,
-                                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-                    ImGui::Text("%s", stem.c_str());
-                    ImGui::TextDisabled("%s", state.detectedIfpFiles[i].c_str());
-                }
-                ImGui::EndChild();
-                ImGui::PopStyleVar();
-                ImGui::PopStyleColor();
-                ImGui::PopID();
+                const std::string rowId = "ifp-file-" + std::to_string(i);
+                DrawInfoCard(rowId.c_str(), stem.c_str(), state.detectedIfpFiles[i].c_str(),
+                             T("DETECTED", "TERDETEKSI"), true);
                 ImGui::Spacing();
             }
         }
