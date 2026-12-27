@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <EGL/egl.h>
 #include <mod/amlmod.h>
 #include <plugin-sdk/game_sa/base/Timer.h>
 #include <plugin-sdk/game_sa/engine/MobileMenu.h>
@@ -16,6 +17,7 @@ static SkinAnimMenuState* g_state = nullptr;
 static SkinAnimMenuCallbacks g_callbacks {};
 static bool g_initialized = false;
 static std::chrono::steady_clock::time_point g_lastDrawFrame{};
+static EGLContext g_renderContext = EGL_NO_CONTEXT;
 
 static bool IsGameplayActive() {
     if (gMobileMenu.IsMainMenuScreen()) return false;
@@ -41,6 +43,20 @@ bool InitializeOverlay(SkinAnimMenuState* state,
                        const SkinAnimMenuCallbacks* callbacks) {
     g_state = state;
     if (callbacks) g_callbacks = *callbacks;
+    // Android may recreate the EGL context while the plugin and shared RenderWare
+    // coordinator remain alive. A live callback timestamp alone cannot detect that
+    // case, so compare the actual current context on every game drawing event.
+    const EGLContext currentContext = eglGetCurrentContext();
+    if (g_initialized && currentContext != EGL_NO_CONTEXT &&
+        g_renderContext != EGL_NO_CONTEXT && currentContext != g_renderContext) {
+        ImGui_ImplRenderWare_Shutdown();
+        g_initialized = false;
+        g_lastDrawFrame = {};
+        g_renderContext = EGL_NO_CONTEXT;
+    }
+    if (g_initialized && currentContext != EGL_NO_CONTEXT && g_renderContext == EGL_NO_CONTEXT)
+        g_renderContext = currentContext;
+
     if (g_initialized && g_lastDrawFrame.time_since_epoch().count() != 0 &&
         std::chrono::steady_clock::now() - g_lastDrawFrame > std::chrono::milliseconds(1800)) {
         ImGui_ImplRenderWare_Shutdown();
@@ -68,6 +84,7 @@ bool InitializeOverlay(SkinAnimMenuState* state,
     silta::init(options);
 
     ApplyMaterialFlatTheme(g_state ? g_state->uiScale : 1.0f);
+    g_renderContext = eglGetCurrentContext();
     g_initialized = true;
     return true;
 }
@@ -79,12 +96,14 @@ bool HandleOverlayTouch(int, float, float) { return false; }
 void OnRenderWareBackendReset() {
     g_initialized = false;
     g_lastDrawFrame = {};
+    g_renderContext = EGL_NO_CONTEXT;
 }
 
 void ShutdownOverlay() {
     if (g_initialized) ImGui_ImplRenderWare_Shutdown();
     g_initialized = false;
     g_lastDrawFrame = {};
+    g_renderContext = EGL_NO_CONTEXT;
 }
 
 } // namespace damz::ui
