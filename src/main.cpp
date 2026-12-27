@@ -69,7 +69,17 @@ static void SaveLanguagePreference(int language) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot open settings file for writing (errno=%d).", errno);
         return;
     }
+    char selectedSkin[96] = {};
+    FILE* existing = fopen(g_settingsPath, "r");
+    if (existing) {
+        char line[128] = {};
+        while (fgets(line, sizeof(line), existing)) {
+            if (sscanf(line, "selected_skin=%95s", selectedSkin) == 1) break;
+        }
+        fclose(existing);
+    }
     fprintf(file, "language=%d\n", language == 1 ? 1 : 0);
+    if (selectedSkin[0]) fprintf(file, "selected_skin=%s\n", selectedSkin);
     const bool ok = fflush(file) == 0;
     const int closeResult = fclose(file);
     if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
@@ -119,7 +129,7 @@ static void LoadLanguagePreference() {
         __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "No saved interface language; defaulting to English.");
         return;
     }
-    char line[64] = {};
+    char line[128] = {};
     int language = 0;
     char selectedSkin[96] = {};
     while (fgets(line, sizeof(line), file)) {
