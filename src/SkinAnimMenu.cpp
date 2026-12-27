@@ -76,20 +76,24 @@ static bool DrawCard(const char* id, const char* title, const char* subtitle,
     draw->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 10.0f),
                         ImVec2(p.x + 4.0f, q.y - 10.0f), accentColor, 2.0f);
     // Keep text inside a predictable left column and reserve the right edge for status.
-    const ImVec4 titleClip(p.x + 14.0f, p.y + 7.0f, q.x - 94.0f, p.y + 31.0f);
+    const ImVec2 clipMin(p.x + 10.0f, p.y + 5.0f);
+    const ImVec2 clipMax(q.x - 8.0f, q.y - 4.0f);
+    draw->PushClipRect(clipMin, ImVec2(q.x - 94.0f, q.y - 4.0f), true);
     draw->AddText(ImVec2(p.x + 14.0f, p.y + 11.0f), titleColor,
-                  title ? title : "", nullptr, 0.0f, &titleClip);
+                  title ? title : "");
     if (subtitle && subtitle[0]) {
-        const ImVec4 subtitleClip(p.x + 14.0f, p.y + 32.0f, q.x - 12.0f, q.y - 5.0f);
-        draw->AddText(ImVec2(p.x + 14.0f, p.y + 36.0f), subColor,
-                      subtitle, nullptr, 0.0f, &subtitleClip);
+        draw->PopClipRect();
+        draw->PushClipRect(clipMin, clipMax, true);
+        draw->AddText(ImVec2(p.x + 14.0f, p.y + 36.0f), subColor, subtitle);
     }
+    draw->PopClipRect();
     if (status && status[0]) {
         const ImVec2 statusSize = ImGui::CalcTextSize(status);
-        const ImVec4 statusClip(q.x - statusSize.x - 13.0f, p.y + 7.0f,
-                                q.x - 8.0f, p.y + 29.0f);
+        draw->PushClipRect(ImVec2(q.x - statusSize.x - 14.0f, p.y + 5.0f),
+                           ImVec2(q.x - 6.0f, p.y + 30.0f), true);
         draw->AddText(ImVec2(q.x - statusSize.x - 12.0f, p.y + 12.0f),
-                      accentColor, status, nullptr, 0.0f, &statusClip);
+                      accentColor, status);
+        draw->PopClipRect();
     }
 
     ImGui::PopStyleVar();
