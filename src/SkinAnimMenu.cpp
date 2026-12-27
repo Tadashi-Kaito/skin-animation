@@ -208,7 +208,7 @@ void ApplyMaterialFlatTheme(float uiScale) {
     colors[ImGuiCol_HeaderActive] = ImVec4(0.25f, 0.28f, 0.45f, 1.0f);
     colors[ImGuiCol_Tab] = ImVec4(0.10f, 0.12f, 0.18f, 1.0f);
     colors[ImGuiCol_TabHovered] = ImVec4(0.22f, 0.25f, 0.39f, 1.0f);
-    colors[ImGuiCol_TabActive] = ImVec4(0.19f, 0.22f, 0.35f, 1.0f);
+    colors[ImGuiCol_TabSelected] = ImVec4(0.19f, 0.22f, 0.35f, 1.0f);
     colors[ImGuiCol_Separator] = ImVec4(0.18f, 0.20f, 0.26f, 1.0f);
 }
 
