@@ -57,8 +57,8 @@ static bool g_skinAnimUiInitialized = false;
 static void EnsureSkinAnimationUI() {
     if (g_skinAnimUiInitialized) return;
     ApplyOverlaySettings();
-    damz::ui::InitializeOverlay(&g_uiState, &g_uiCallbacks);
-    g_skinAnimUiInitialized = true;
+    g_skinAnimUiInitialized =
+        damz::ui::InitializeOverlay(&g_uiState, &g_uiCallbacks);
 }
 
 static void ShutdownSkinAnimationUI() {
