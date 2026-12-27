@@ -110,10 +110,72 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     DrawPageHeading(T("Choose a skin profile", "Pilih profil skin"),
                     T("Search by IFP filename or skin ID", "Cari berdasarkan nama file IFP atau ID skin"));
 
+    static bool showSearchKeyboard = false;
     silta::Input("##SkinSearch", search, sizeof(search), {
         .placeholder = T("Type skin ID or IFP name...", "Ketik ID skin atau nama IFP..."),
         .width = silta::fill
     });
+    if (ImGui::IsItemActivated()) showSearchKeyboard = true;
+
+    if (silta::Button(showSearchKeyboard
+            ? T("Hide keyboard", "Tutup keyboard")
+            : T("Open keyboard", "Buka keyboard"), {
+            .variant = silta::Variant::outline,
+            .size = silta::Size::md
+        })) {
+        showSearchKeyboard = !showSearchKeyboard;
+    }
+
+    if (showSearchKeyboard) {
+        const auto append = [&](char value) {
+            const size_t length = std::strlen(search);
+            if (length + 1 < sizeof(search)) {
+                search[length] = value;
+                search[length + 1] = '\\0';
+            }
+        };
+        const auto drawKeyRow = [&](const char* keys, int rowId) {
+            const int count = static_cast<int>(std::strlen(keys));
+            const float gap = 4.0f;
+            const float width = std::max(22.0f,
+                (ImGui::GetContentRegionAvail().x - gap * (count - 1)) / count);
+            ImGui::PushID(rowId);
+            for (int i = 0; i < count; ++i) {
+                ImGui::PushID(i);
+                char label[2] = {keys[i], '\\0'};
+                if (silta::Button(label, {
+                    .variant = silta::Variant::secondary,
+                    .size = silta::Size::md,
+                    .width = width
+                })) append(keys[i]);
+                ImGui::PopID();
+                if (i + 1 < count) ImGui::SameLine(0.0f, gap);
+            }
+            ImGui::PopID();
+            ImGui::Spacing();
+        };
+        drawKeyRow("1234567890", 0);
+        drawKeyRow("QWERTYUIOP", 1);
+        drawKeyRow("ASDFGHJKL", 2);
+        drawKeyRow("ZXCVBNM", 3);
+
+        const float actionGap = 5.0f;
+        const float actionWidth = (ImGui::GetContentRegionAvail().x - actionGap * 2.0f) / 3.0f;
+        if (silta::Button(T("SPACE", "SPASI"), {
+            .variant = silta::Variant::outline, .size = silta::Size::md, .width = actionWidth
+        })) append(' ');
+        ImGui::SameLine(0.0f, actionGap);
+        if (silta::Button(T("BACKSPACE", "HAPUS"), {
+            .variant = silta::Variant::outline, .size = silta::Size::md, .width = actionWidth
+        })) {
+            const size_t length = std::strlen(search);
+            if (length > 0) search[length - 1] = '\\0';
+        }
+        ImGui::SameLine(0.0f, actionGap);
+        if (silta::Button(T("CLEAR", "BERSIHKAN"), {
+            .variant = silta::Variant::outline, .size = silta::Size::md, .width = actionWidth
+        })) search[0] = '\\0';
+    }
     ImGui::Spacing();
 
     const std::string selected = state.selectedSkin.empty()
