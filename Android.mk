@@ -18,6 +18,7 @@ LOCAL_SRC_FILES := \
     .deps/gtasa-android-plugins-base/mod/thirdparty/imgui/imgui_tables.cpp \
     .deps/gtasa-android-plugins-base/mod/thirdparty/imgui/imgui_widgets.cpp \
     .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.cpp \
-    .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp
+    .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp \
+    .deps/gtasa-android-plugins-base/mod/logger.cpp
 LOCAL_LDLIBS := -llog -landroid
 include $(BUILD_SHARED_LIBRARY)
