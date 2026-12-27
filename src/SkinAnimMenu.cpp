@@ -2,6 +2,7 @@
 #include "SkinCatalog.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "silta/silta.hpp"
 #include <algorithm>
 #include <cctype>
@@ -153,9 +154,9 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     static std::string previousSearch;
     static int visibleLimit = 40;
 
-    DrawPageHeading(T("Choose a skin profile", "Pilih profil skin"),
-                    T("Search by ID or model name. IFP status checks matching files in scanned folders.",
-                      "Cari berdasarkan ID atau nama model. Status IFP memeriksa file yang cocok di folder hasil pemindaian."));
+    DrawPageHeading(T("Choose an animation profile", "Pilih profil animasi"),
+                    T("This selects the IFP profile for a matching active skin; it does not change CJ/player model.",
+                      "Ini memilih profil IFP untuk skin aktif yang cocok; bukan untuk mengganti model CJ/karakter."));
 
     static bool showSearchKeyboard = false;
     silta::Input("##SkinSearch", search, sizeof(search), {
@@ -275,6 +276,13 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                     "%d / %zu SKIN MEMILIKI FILE IFP YANG COCOK"),
                   availableCount, catalog.size());
     silta::Badge(countLabel, {.variant = silta::Variant::secondary});
+    ImGui::Spacing();
+
+    DrawInfoCard("profile-model-note",
+        T("Animation profile, not player model", "Profil animasi, bukan model karakter"),
+        T("The game controls which ped model is active. This menu remembers the IFP profile and applies it when its matching model is active.",
+          "Game yang menentukan model karakter aktif. Menu ini menyimpan profil IFP dan menerapkannya saat model yang cocok sedang digunakan."),
+        T("IMPORTANT", "PENTING"), true);
     ImGui::Spacing();
 
     if (state.detectedIfpFiles.empty()) {
@@ -751,18 +759,45 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::EndChild();
             ImGui::PopStyleColor();
 
-            // The only scrollable surface in the window.
+            // The only scrollable surface. Scrollbars stay hidden; a finger
+            // drag anywhere on the content (including over cards) scrolls naturally.
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.055f, 0.065f, 1.0f));
             ImGui::BeginChild("##ScrollablePageContent", ImVec2(0.0f, 0.0f), true,
-                ImGuiWindowFlags_NoScrollbar);
-            // Touch drag scrolling: keep the scrollbar invisible and translate
-            // a finger drag over empty content into native child scroll offset.
-            // Active controls keep priority, so dragging a switch/button won't scroll.
-            if (ImGui::IsWindowHovered() && ImGui::IsMouseDown(0) &&
-                !ImGui::IsAnyItemActive()) {
-                const float dragY = ImGui::GetIO().MouseDelta.y;
-                if (std::fabs(dragY) > 0.01f)
-                    ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - dragY));
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+            // ImGui's touch backend reports a finger as mouse button 0. Track
+            // the initial press, distinguish taps from drags, and capture the
+            // gesture after a small threshold. Positive finger-up movement
+            // advances the content down; no visible scrollbar is required.
+            static bool touchTracking = false;
+            static bool touchDragging = false;
+            static float touchLastY = 0.0f;
+            static float touchTravelY = 0.0f;
+            const bool contentHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+            if (ImGui::IsMouseClicked(0) && contentHovered) {
+                touchTracking = true;
+                touchDragging = false;
+                touchLastY = ImGui::GetMousePos().y;
+                touchTravelY = 0.0f;
+            }
+            if (touchTracking && ImGui::IsMouseDown(0)) {
+                const float currentY = ImGui::GetMousePos().y;
+                const float deltaY = currentY - touchLastY;
+                touchLastY = currentY;
+                touchTravelY += std::fabs(deltaY);
+                if (!touchDragging && touchTravelY >= 7.0f) {
+                    touchDragging = true;
+                    ImGui::ClearActiveID();
+                }
+                if (touchDragging && std::fabs(deltaY) > 0.01f) {
+                    ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - deltaY));
+                    ImGui::ClearActiveID();
+                }
+            }
+            if (touchTracking && ImGui::IsMouseReleased(0)) {
+                touchTracking = false;
+                touchDragging = false;
+                touchTravelY = 0.0f;
             }
             ImGui::SetCursorPosX(24.0f);
             ImGui::SetCursorPosY(20.0f);
