@@ -108,8 +108,17 @@ jobs:
               // AND_TouchEvent coordinates use GTA's windowSize; ImGui rects use RsGlobal viewport pixels.
               const int touchWidth = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->w) : 0;
               const int touchHeight = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->h) : 0;
+              const int viewportWidth = static_cast<int>(RsGlobal.maximumWidth);
+              const int viewportHeight = static_cast<int>(RsGlobal.maximumHeight);
+              const bool dimensionsMatch =
+                  touchWidth > 0 && touchHeight > 0 && viewportWidth > 0 && viewportHeight > 0 &&
+                  ((touchWidth >= touchHeight) == (viewportWidth >= viewportHeight));
+              // During rotation Android can update the touch surface one frame before RenderWare.
+              // Avoid applying a portrait-to-landscape scale (or vice versa) to stale touch events.
+              const int safeTouchWidth = dimensionsMatch ? touchWidth : 0;
+              const int safeTouchHeight = dimensionsMatch ? touchHeight : 0;
               if (!g_Coordinator.ProcessTouch(type, finger, static_cast<float>(x), static_cast<float>(y),
-                                              touchWidth, touchHeight) &&
+                                              safeTouchWidth, safeTouchHeight) &&
                   orig_AND_TouchEvent)
                   orig_AND_TouchEvent(type, finger, x, y);
           }"""
