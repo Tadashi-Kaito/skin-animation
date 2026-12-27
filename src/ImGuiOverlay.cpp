@@ -1,6 +1,7 @@
 #include "ImGuiOverlay.h"
 
 #include <algorithm>
+#include <chrono>
 #include <mod/amlmod.h>
 #include <plugin-sdk/game_sa/base/Timer.h>
 #include <plugin-sdk/game_sa/engine/MobileMenu.h>
@@ -12,6 +13,7 @@ namespace {
 static SkinAnimMenuState* g_state = nullptr;
 static SkinAnimMenuCallbacks g_callbacks {};
 static bool g_initialized = false;
+static std::chrono::steady_clock::time_point g_lastDrawFrame{};
 
 static bool IsGameplayActive() {
     // Match the proven Your-Wm Android 2.10 policy:
@@ -25,6 +27,7 @@ static bool IsGameplayActive() {
 
 static void DrawFrame() {
     if (!g_state) return;
+    g_lastDrawFrame = std::chrono::steady_clock::now();
     // Keep the floating Anim control alive across Android activity teardown/re-entry.
     // A stale pause flag must not suppress the only way to reopen the menu.
     if (!IsGameplayActive()) g_state->menuOpen = false;
@@ -41,6 +44,15 @@ bool InitializeOverlay(SkinAnimMenuState* state,
                        const SkinAnimMenuCallbacks* callbacks) {
     g_state = state;
     if (callbacks) g_callbacks = *callbacks;
+    // Android can suspend/resume the activity and recreate its rendering surface
+    // without a matching RenderWare reset event. If our callback stopped receiving
+    // frames, rebuild the ImGui client so the floating Anim control is registered again.
+    if (g_initialized && g_lastDrawFrame.time_since_epoch().count() != 0 &&
+        std::chrono::steady_clock::now() - g_lastDrawFrame > std::chrono::milliseconds(1800)) {
+        ImGui_ImplRenderWare_Shutdown();
+        g_initialized = false;
+        g_lastDrawFrame = {};
+    }
     if (g_initialized) return true;
 
     if (!ImGui_ImplRenderWare_Init(&DrawFrame)) {
@@ -68,11 +80,13 @@ void OnRenderWareBackendReset() {
     // Keep the registered state/callback pointers; only the backend ImGui context
     // was destroyed and will be recreated on the next draw/init event.
     g_initialized = false;
+    g_lastDrawFrame = {};
 }
 
 void ShutdownOverlay() {
     if (g_initialized) ImGui_ImplRenderWare_Shutdown();
     g_initialized = false;
+    g_lastDrawFrame = {};
 }
 
 } // namespace damz::ui
