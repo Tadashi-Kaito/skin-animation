@@ -58,7 +58,7 @@ static bool InitializeSettingsPath() {
 
 static void SaveLanguagePreference(int language) {
     if (!g_settingsPath[0] && !InitializeSettingsPath()) {
-        LOGW("Cannot create settings path; language preference was not saved.");
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot create settings path; language preference was not saved.");
         return;
     }
     char temporary[PATH_MAX];
@@ -66,7 +66,7 @@ static void SaveLanguagePreference(int language) {
     if (n <= 0 || static_cast<size_t>(n) >= sizeof(temporary)) return;
     FILE* file = fopen(temporary, "w");
     if (!file) {
-        LOGW("Cannot open settings file for writing (errno=%d).", errno);
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot open settings file for writing (errno=%d).", errno);
         return;
     }
     fprintf(file, "language=%d\\n", language == 1 ? 1 : 0);
@@ -74,20 +74,20 @@ static void SaveLanguagePreference(int language) {
     const int closeResult = fclose(file);
     if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
         unlink(temporary);
-        LOGW("Failed to commit language preference (errno=%d).", errno);
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Failed to commit language preference (errno=%d).", errno);
         return;
     }
-    LOGI("Interface language preference saved: %s", language == 1 ? "Bahasa Indonesia" : "English");
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language preference saved: %s", language == 1 ? "Bahasa Indonesia" : "English");
 }
 
 static void LoadLanguagePreference() {
     if (!g_settingsPath[0] && !InitializeSettingsPath()) {
-        LOGW("Settings path unavailable; using default English interface.");
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Settings path unavailable; using default English interface.");
         return;
     }
     FILE* file = fopen(g_settingsPath, "r");
     if (!file) {
-        LOGI("No saved interface language; defaulting to English.");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "No saved interface language; defaulting to English.");
         return;
     }
     char line[64] = {};
@@ -98,7 +98,7 @@ static void LoadLanguagePreference() {
     fclose(file);
     language = language == 1 ? 1 : 0;
     damz::ui::SetInterfaceLanguage(language);
-    LOGI("Interface language loaded: %s", language == 1 ? "Bahasa Indonesia" : "English");
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language loaded: %s", language == 1 ? "Bahasa Indonesia" : "English");
 }
 
 static void ApplyOverlaySettings() {
