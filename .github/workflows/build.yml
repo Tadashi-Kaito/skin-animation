@@ -1,7 +1,7 @@
 name: Android AML Build
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/skin-manager-ui ]
   pull_request:
   workflow_dispatch:
 jobs:
@@ -25,6 +25,12 @@ jobs:
           test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.cpp
           test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp
           test -f .deps/gtasa-android-plugins-base/plugin-sdk/game_sa/engine/MobileMenu.h
+      - name: Fetch pinned Silta design system
+        run: |
+          git clone https://github.com/seregonwar/Silta.git .deps/Silta
+          git -C .deps/Silta checkout --detach 61166eefeb2a8e4446db1ed21fe5caea3470463f
+          test -f .deps/Silta/include/silta/silta.hpp
+          test -f .deps/Silta/src/components/panels.cpp
       - name: Fix touch routing and finalize ImGui frame
         run: |
           python3 - <<'PY'
@@ -59,8 +65,6 @@ jobs:
                       else
                           entry->events.push_back({type, finger, x, y});
                   } else if (!consumed && finger == 0) {
-                      // Observe primary-finger taps even before a window rectangle
-                      // is registered. Do not consume them: the game receives them too.
                       for (auto &candidate : entries) {
                           if (candidate.primary >= 0 && candidate.primary != finger)
                               continue;
@@ -82,7 +86,6 @@ jobs:
           shared_cpp.write_text(s)
 
           b = backend.read_text()
-          # Declare the plugin lifecycle callback used by the patched backend reset hook.
           include_anchor = '#include "imgui_shared.h"'
           if b.count(include_anchor) != 1:
               raise SystemExit("RenderWare backend include anchor missing")
@@ -90,7 +93,6 @@ jobs:
           old_frame = "    if (g_UserRenderCallback)\n        g_UserRenderCallback();\n    ImGui::EndFrame();"
           new_frame = ("    if (g_UserRenderCallback)\n"
                        "        g_UserRenderCallback();\n"
-                       "    // Render creates current-frame draw data; EndFrame alone leaves GetDrawData stale.\n"
                        "    ImGui::Render();")
           if b.count(old_frame) != 1:
               raise SystemExit("ImGui frame finalization anchor missing")
@@ -110,7 +112,6 @@ jobs:
               raise SystemExit("Touch hook implementation anchor missing")
           hook_end += 2
           hook_replacement = """void Hooked_AND_TouchEvent(int type, int finger, int x, int y) {
-              // AND_TouchEvent coordinates use GTA's windowSize; ImGui rects use RsGlobal viewport pixels.
               const int touchWidth = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->w) : 0;
               const int touchHeight = g_pTouchWindowSize ? static_cast<int>(g_pTouchWindowSize->h) : 0;
               const int viewportWidth = static_cast<int>(RsGlobal.maximumWidth);
@@ -118,8 +119,6 @@ jobs:
               const bool dimensionsMatch =
                   touchWidth > 0 && touchHeight > 0 && viewportWidth > 0 && viewportHeight > 0 &&
                   ((touchWidth >= touchHeight) == (viewportWidth >= viewportHeight));
-              // During rotation Android can update the touch surface one frame before RenderWare.
-              // Avoid applying a portrait-to-landscape scale (or vice versa) to stale touch events.
               const int safeTouchWidth = dimensionsMatch ? touchWidth : 0;
               const int safeTouchHeight = dimensionsMatch ? touchHeight : 0;
               if (!g_Coordinator.ProcessTouch(type, finger, static_cast<float>(x), static_cast<float>(y),
@@ -155,9 +154,7 @@ jobs:
                   logger->Info("ImGui/RW: AND_TouchEvent hook installed at %p", pTouchSym);
               }"""
           b = b[:touch_start] + touch_install + b[touch_end:]
-          backend.write_text(b)
-          # Keep the plugin-side lifecycle flag synchronized when the shared RenderWare
-          # coordinator resets this backend (e.g. leaving and reopening GTA SA).
+
           old_reset = "void ClientReset(void *) { ImGui_ImplRenderWare_Shutdown(); }"
           new_reset = """void ClientReset(void *) {
               ImGui_ImplRenderWare_Shutdown();
@@ -179,12 +176,17 @@ jobs:
           ndk-version: r26d
           add-to-path: true
       - name: Verify inputs
-        run: test -f Android.mk && test -f Application.mk && test -f mod/amlmod.h && test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.h
+        run: |
+          test -f Android.mk
+          test -f Application.mk
+          test -f mod/amlmod.h
+          test -f .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.h
+          test -f .deps/Silta/include/silta/silta.hpp
       - name: Build ARM64
         run: ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
       - name: Stage artifact
         run: mkdir -p release && cp libs/arm64-v8a/libDamzSkinAnimation64.so release/
       - uses: actions/upload-artifact@v4
         with:
-          name: DamzSkinAnimation64
+          name: DamzSkinAnimation64-Silta
           path: release/libDamzSkinAnimation64.so
