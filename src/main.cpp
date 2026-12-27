@@ -39,6 +39,68 @@ static std::atomic<bool> g_uiRunEnabled{true};
 static std::atomic<bool> g_uiSprintEnabled{true};
 static std::atomic<bool> g_uiIdleEnabled{true};
 
+static char g_settingsPath[PATH_MAX] = {};
+
+static bool InitializeSettingsPath() {
+    if (!aml) return false;
+    const char* bases[] = { aml->GetAndroidDataPath(), aml->GetConfigPath(), aml->GetDataPath() };
+    for (const char* base : bases) {
+        if (!base || !*base) continue;
+        char directory[PATH_MAX];
+        const int n = snprintf(directory, sizeof(directory), "%s/DamzMods/SkinAnimation", base);
+        if (n <= 0 || static_cast<size_t>(n) >= sizeof(directory)) continue;
+        if (!aml->CreateDirRecursive(directory)) continue;
+        const int p = snprintf(g_settingsPath, sizeof(g_settingsPath), "%s/settings.ini", directory);
+        if (p > 0 && static_cast<size_t>(p) < sizeof(g_settingsPath)) return true;
+    }
+    return false;
+}
+
+static void SaveLanguagePreference(int language) {
+    if (!g_settingsPath[0] && !InitializeSettingsPath()) {
+        LOGW("Cannot create settings path; language preference was not saved.");
+        return;
+    }
+    char temporary[PATH_MAX];
+    const int n = snprintf(temporary, sizeof(temporary), "%s.tmp", g_settingsPath);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(temporary)) return;
+    FILE* file = fopen(temporary, "w");
+    if (!file) {
+        LOGW("Cannot open settings file for writing (errno=%d).", errno);
+        return;
+    }
+    fprintf(file, "language=%d\\n", language == 1 ? 1 : 0);
+    const bool ok = fflush(file) == 0;
+    const int closeResult = fclose(file);
+    if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
+        unlink(temporary);
+        LOGW("Failed to commit language preference (errno=%d).", errno);
+        return;
+    }
+    LOGI("Interface language preference saved: %s", language == 1 ? "Bahasa Indonesia" : "English");
+}
+
+static void LoadLanguagePreference() {
+    if (!g_settingsPath[0] && !InitializeSettingsPath()) {
+        LOGW("Settings path unavailable; using default English interface.");
+        return;
+    }
+    FILE* file = fopen(g_settingsPath, "r");
+    if (!file) {
+        LOGI("No saved interface language; defaulting to English.");
+        return;
+    }
+    char line[64] = {};
+    int language = 0;
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "language=%d", &language) == 1) break;
+    }
+    fclose(file);
+    language = language == 1 ? 1 : 0;
+    damz::ui::SetInterfaceLanguage(language);
+    LOGI("Interface language loaded: %s", language == 1 ? "Bahasa Indonesia" : "English");
+}
+
 static void ApplyOverlaySettings() {
     g_uiMasterEnabled.store(g_uiState.masterEnabled, std::memory_order_relaxed);
     g_uiWalkEnabled.store(g_uiState.redirectWalk, std::memory_order_relaxed);
@@ -50,6 +112,7 @@ static void ApplyOverlaySettings() {
 static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
     damz::ui::SkinAnimMenuCallbacks callbacks;
     callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); };
+    callbacks.onLanguageChanged = [](int language) { SaveLanguagePreference(language); };
     return callbacks;
 }();
 static bool g_skinAnimUiInitialized = false;
@@ -1396,6 +1459,7 @@ ON_MOD_LOAD() {
     }
 
     InitializeFileLog();
+    LoadLanguagePreference();
     LOGI("OnModLoad entered.");
     InstallSkinAnimationOverlay();
 
