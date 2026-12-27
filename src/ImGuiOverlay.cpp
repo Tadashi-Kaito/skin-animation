@@ -23,8 +23,8 @@ constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
 constexpr int kTouchCancel  = 4;
 
-// Ignore brief pause-flag flips during Android radar/touch transitions.
-constexpr long long kPauseShowDebounceMs = 500;
+// Keep visibility gating deliberately small and deterministic.
+constexpr long long kTimerStallTimeoutMs = 1800;
 
 static const char* kUiLogPaths[] = {
     "/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/DamzMods/SkinAnimation/DamzSkinAnimation_UI.log",
@@ -51,9 +51,10 @@ static uintptr_t g_gameLibBase = 0;
 static volatile uint8_t* g_userPause = nullptr;
 static volatile uint8_t* g_codePause = nullptr;
 static volatile uint32_t* g_timerMs = nullptr;
-static bool g_pauseStateInitialized = false;
-static bool g_pauseCandidate = false;
-static std::chrono::steady_clock::time_point g_pauseCandidateSince {};
+static bool g_hasTimerBaseline = false;
+static bool g_timerEverAdvanced = false;
+static uint32_t g_lastTimerMs = 0;
+static std::chrono::steady_clock::time_point g_lastTimerChangeAt {};
 
 static bool g_lastLoggedVisible = false;
 static const char* g_lastHideReason = "init";
@@ -139,45 +140,44 @@ static bool IsActivelyInGame() {
         return false;
     }
 
-    // Never draw in the front-end or when the local player is unavailable.
-    if (!g_gameSessionActive.load(std::memory_order_relaxed)) {
-        g_pauseStateInitialized = false;
-        g_pauseCandidate = false;
-        LogVisibilityTransition(false, "no_gameplay_session");
+    ResolveGameStateSymbols();
+
+    // Simple native game-state checks only: no player-pointer hook, no
+    // debounce state machine, and no menu/session heuristics.
+    if (g_userPause && *g_userPause == 1) {
+        LogVisibilityTransition(false, "user_pause");
+        return false;
+    }
+    if (g_codePause && *g_codePause == 1) {
+        LogVisibilityTransition(false, "code_pause");
         return false;
     }
 
-    const bool pauseNow =
-        (g_userPause && *g_userPause != 0) ||
-        (g_codePause && *g_codePause != 0);
-    const auto now = std::chrono::steady_clock::now();
-
-    // Hide immediately as soon as the game reports pause/map. Only re-show
-    // after the unpaused state remains stable, preventing a one-frame flash
-    // while Android transitions into or out of the radar/pause screen.
-    if (pauseNow) {
-        g_pauseStateInitialized = true;
-        g_pauseCandidate = true;
-        g_pauseCandidateSince = now;
-        LogVisibilityTransition(false, "pause_or_map", 0);
-        return false;
+    // A frozen game timer indicates a pause/front-end screen. Use a generous
+    // timeout so ordinary low-FPS frames do not hide the floating control.
+    if (g_timerMs) {
+        const auto nowClock = std::chrono::steady_clock::now();
+        const uint32_t nowTimer = *g_timerMs;
+        if (!g_hasTimerBaseline) {
+            g_lastTimerMs = nowTimer;
+            g_lastTimerChangeAt = nowClock;
+            g_hasTimerBaseline = true;
+        } else if (nowTimer != g_lastTimerMs) {
+            g_lastTimerMs = nowTimer;
+            g_lastTimerChangeAt = nowClock;
+            g_timerEverAdvanced = true;
+        } else if (g_timerEverAdvanced) {
+            const auto stalledMs =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    nowClock - g_lastTimerChangeAt).count();
+            if (stalledMs >= kTimerStallTimeoutMs) {
+                LogVisibilityTransition(false, "timer_stalled", stalledMs);
+                return false;
+            }
+        }
     }
 
-    if (!g_pauseStateInitialized || g_pauseCandidate) {
-        g_pauseStateInitialized = true;
-        g_pauseCandidate = false;
-        g_pauseCandidateSince = now;
-    }
-
-    const auto stableMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        now - g_pauseCandidateSince).count();
-
-    if (stableMs < kPauseShowDebounceMs) {
-        LogVisibilityTransition(false, "resume_debounce", stableMs);
-        return false;
-    }
-
-    LogVisibilityTransition(true, "gameplay", stableMs);
+    LogVisibilityTransition(true, "gameplay");
     return true;
 }
 
