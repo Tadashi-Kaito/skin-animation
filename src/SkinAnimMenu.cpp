@@ -244,8 +244,8 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             break;
         }
     }
-    const bool selectedFound = selectedEntry &&
-        HasIfpForModel(state.detectedIfpFiles, selectedEntry->model);
+    const bool selectedFound = !state.selectedSkin.empty() &&
+        HasIfpForModel(state.detectedIfpFiles, state.selectedSkin);
     std::string selectedTitle = state.selectedSkin.empty()
         ? T("No skin selected", "Belum ada skin dipilih")
         : state.selectedSkin;
@@ -262,8 +262,10 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     }
     DrawInfoCard("selected-profile", selectedTitle.c_str(), selectedDetail,
                  selectedFound ? T("IFP AVAILABLE", "IFP TERSEDIA")
-                               : (selectedEntry ? T("IFP NOT DETECTED", "IFP TIDAK TERDETEKSI")
-                                                : T("NOT IN CATALOG", "TIDAK ADA DI KATALOG")),
+                               : (state.selectedSkin.empty()
+                                    ? T("NO SELECTION", "BELUM DIPILIH")
+                                    : (selectedEntry ? T("IFP NOT DETECTED", "IFP TIDAK TERDETEKSI")
+                                                     : T("CUSTOM IFP NOT DETECTED", "IFP KUSTOM TIDAK TERDETEKSI"))),
                  selectedFound);
 
     ImGui::Spacing();
