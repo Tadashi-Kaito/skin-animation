@@ -238,6 +238,8 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         if (HasIfpForModel(state.detectedIfpFiles, skin.model)) ++availableCount;
     }
 
+    const bool hasSearch = search[0] != '\0';
+
     const SkinCatalogEntry* selectedEntry = nullptr;
     for (const auto& skin : catalog) {
         if (EqualsIgnoreCase(skin.model, state.selectedSkin)) {
@@ -261,22 +263,25 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         std::snprintf(selectedDetail, sizeof(selectedDetail), "%s",
                       T("Selected animation profile", "Profil animasi yang dipilih"));
     }
-    DrawInfoCard("selected-profile", selectedTitle.c_str(), selectedDetail,
-                 selectedFound ? T("IFP AVAILABLE", "IFP TERSEDIA")
-                               : (state.selectedSkin.empty()
-                                    ? T("NO SELECTION", "BELUM DIPILIH")
-                                    : (selectedEntry ? T("IFP NOT DETECTED", "IFP TIDAK TERDETEKSI")
-                                                     : T("CUSTOM IFP NOT DETECTED", "IFP KUSTOM TIDAK TERDETEKSI"))),
-                 selectedFound);
-
-    ImGui::Spacing();
-    char countLabel[96];
-    std::snprintf(countLabel, sizeof(countLabel),
-                  T("%d / %zu SKINS HAVE MATCHING IFP FILES",
-                    "%d / %zu SKIN MEMILIKI FILE IFP YANG COCOK"),
-                  availableCount, catalog.size());
-    silta::Badge(countLabel, {.variant = silta::Variant::secondary});
-    ImGui::Spacing();
+    if (!hasSearch) {
+        DrawInfoCard("selected-profile", selectedTitle.c_str(), selectedDetail,
+                     selectedFound ? T("IFP AVAILABLE", "IFP TERSEDIA")
+                                   : (state.selectedSkin.empty()
+                                        ? T("NO SELECTION", "BELUM DIPILIH")
+                                        : (selectedEntry ? T("IFP NOT DETECTED", "IFP TIDAK TERDETEKSI")
+                                                         : T("CUSTOM IFP NOT DETECTED", "IFP KUSTOM TIDAK TERDETEKSI"))),
+                     selectedFound);
+        ImGui::Spacing();
+    }
+    if (!hasSearch) {
+        char countLabel[96];
+        std::snprintf(countLabel, sizeof(countLabel),
+                      T("%d / %zu SKINS HAVE MATCHING IFP FILES",
+                        "%d / %zu SKIN MEMILIKI FILE IFP YANG COCOK"),
+                      availableCount, catalog.size());
+        silta::Badge(countLabel, {.variant = silta::Variant::secondary});
+        ImGui::Spacing();
+    }
 
     char playerSkinTitle[96];
     if (selectedEntry) {
@@ -292,17 +297,19 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     }
     const bool playerSkinApplied = state.playerModelId >= 0 &&
         state.activeModelIndex == state.playerModelId;
-    DrawInfoCard("player-model-selection",
-        T("Player character skin", "Skin karakter pemain"),
-        playerSkinTitle,
-        playerSkinApplied ? T("CURRENTLY APPLIED", "SEDANG DIGUNAKAN")
-                          : (state.playerModelId >= 0
-                                ? T("APPLYING / WAITING", "MENUNGGU DITERAPKAN")
-                                : T("TAP A SKIN BELOW", "KETUK SKIN DI BAWAH")),
-        playerSkinApplied);
-    ImGui::Spacing();
+    if (!hasSearch) {
+        DrawInfoCard("player-model-selection",
+            T("Player character skin", "Skin karakter pemain"),
+            playerSkinTitle,
+            playerSkinApplied ? T("CURRENTLY APPLIED", "SEDANG DIGUNAKAN")
+                              : (state.playerModelId >= 0
+                                    ? T("APPLYING / WAITING", "MENUNGGU DITERAPKAN")
+                                    : T("TAP A SKIN BELOW", "KETUK SKIN DI BAWAH")),
+            playerSkinApplied);
+        ImGui::Spacing();
+    }
 
-    if (state.detectedIfpFiles.empty()) {
+    if (!hasSearch && state.detectedIfpFiles.empty()) {
         DrawInfoCard("empty-profiles",
             T("No IFP profiles detected", "Belum ada profil IFP"),
             T("Place original .ifp files in the Animations folder. All catalogue skins remain searchable.",
