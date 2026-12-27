@@ -1,10 +1,11 @@
 LOCAL_PATH := $(call my-dir)
-IMGUI_DIR := $(LOCAL_PATH)/third_party/imgui
+BASE := $(LOCAL_PATH)/.deps/gtasa-android-plugins-base
+IMGUI_DIR := $(BASE)/mod/thirdparty/imgui
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := DamzSkinAnimation64
-LOCAL_CPPFLAGS := -std=c++17 -Wall -Wextra -fvisibility=hidden -DIMGUI_IMPL_OPENGL_ES3 -DIMGUI_DISABLE_DEMO_WINDOWS
-LOCAL_C_INCLUDES := $(LOCAL_PATH) $(LOCAL_PATH)/mod $(IMGUI_DIR) $(IMGUI_DIR)/backends
+LOCAL_CPPFLAGS := -std=c++17 -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden -DIMGUI_DISABLE_DEMO_WINDOWS
+LOCAL_C_INCLUDES := $(LOCAL_PATH) $(LOCAL_PATH)/mod $(BASE) $(BASE)/plugin-sdk $(BASE)/mod/thirdparty $(IMGUI_DIR)
 LOCAL_SRC_FILES := \
     src/main.cpp \
     src/SkinNameResolver.cpp \
@@ -12,10 +13,11 @@ LOCAL_SRC_FILES := \
     src/IFPBlockRewriter.cpp \
     src/SkinAnimMenu.cpp \
     src/ImGuiOverlay.cpp \
-    third_party/imgui/imgui.cpp \
-    third_party/imgui/imgui_draw.cpp \
-    third_party/imgui/imgui_tables.cpp \
-    third_party/imgui/imgui_widgets.cpp \
-    third_party/imgui/backends/imgui_impl_opengl3.cpp
-LOCAL_LDLIBS := -llog -lEGL -lGLESv3
+    .deps/gtasa-android-plugins-base/mod/thirdparty/imgui/imgui.cpp \
+    .deps/gtasa-android-plugins-base/mod/thirdparty/imgui/imgui_draw.cpp \
+    .deps/gtasa-android-plugins-base/mod/thirdparty/imgui/imgui_tables.cpp \
+    .deps/gtasa-android-plugins-base/mod/thirdparty/imgui/imgui_widgets.cpp \
+    .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_impl_renderware.cpp \
+    .deps/gtasa-android-plugins-base/plugin-sdk/renderware/imgui/imgui_shared.cpp
+LOCAL_LDLIBS := -llog -landroid
 include $(BUILD_SHARED_LIBRARY)
