@@ -551,6 +551,15 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.055f, 0.065f, 1.0f));
             ImGui::BeginChild("##ScrollablePageContent", ImVec2(0.0f, 0.0f), true,
                 ImGuiWindowFlags_NoScrollbar);
+            // Touch drag scrolling: keep the scrollbar invisible and translate
+            // a finger drag over empty content into native child scroll offset.
+            // Active controls keep priority, so dragging a switch/button won't scroll.
+            if (ImGui::IsWindowHovered() && ImGui::IsMouseDown(0) &&
+                !ImGui::IsAnyItemActive()) {
+                const float dragY = ImGui::GetIO().MouseDelta.y;
+                if (std::fabs(dragY) > 0.01f)
+                    ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - dragY));
+            }
             ImGui::SetCursorPosX(24.0f);
             ImGui::SetCursorPosY(20.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
