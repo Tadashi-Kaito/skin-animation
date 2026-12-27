@@ -49,6 +49,9 @@ static void* g_playerModelInFlightPed = nullptr;
 static unsigned int g_playerModelVerifyFrames = 0;
 static unsigned int g_playerModelApplyAttempts = 0;
 static bool g_loggedPlayerModelSymbolsUnavailable = false;
+static unsigned int g_savedModelMismatchFrames = 0;
+static int g_savedModelMismatchObserved = -1;
+static bool g_loggedPlayerWorldReset = false;
 
 static bool InitializeSettingsPath() {
     if (!aml) return false;
@@ -1529,6 +1532,55 @@ static void ApplyPendingPlayerModel(void* player) {
         "Player model apply attempt %u/3: requested model ID %d (current model ID %d).",
         g_playerModelApplyAttempts, modelId, currentModel);
 }
+static void MonitorSavedPlayerModel(void* player) {
+    const int savedModelId = g_uiState.playerModelId;
+    if (!player || savedModelId < 0 || savedModelId > 311 || savedModelId == 74) {
+        g_savedModelMismatchFrames = 0;
+        g_savedModelMismatchObserved = -1;
+        return;
+    }
+
+    int16_t currentModel = -1;
+    if (!SafeReadMemory(&currentModel,
+            reinterpret_cast<const uint8_t*>(player) + 50u, sizeof(currentModel)) ||
+        currentModel < 0 || currentModel > 311 || currentModel == 74) {
+        g_savedModelMismatchFrames = 0;
+        g_savedModelMismatchObserved = -1;
+        return;
+    }
+
+    if (currentModel == savedModelId) {
+        g_savedModelMismatchFrames = 0;
+        g_savedModelMismatchObserved = -1;
+        return;
+    }
+
+    if (g_savedModelMismatchObserved != currentModel) {
+        g_savedModelMismatchObserved = currentModel;
+        g_savedModelMismatchFrames = 0;
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Player model differs from saved choice after world transition: current=%d, saved=%d; waiting for the loaded game state to settle.",
+            currentModel, savedModelId);
+    }
+
+    if (g_savedModelMismatchFrames < 240u) ++g_savedModelMismatchFrames;
+    if (g_savedModelMismatchFrames < 240u ||
+        g_pendingPlayerModelId.load(std::memory_order_relaxed) >= 0) return;
+
+    g_pendingPlayerModelId.store(savedModelId, std::memory_order_relaxed);
+    g_restorePlayerModelOnStartup.store(true, std::memory_order_relaxed);
+    g_playerStableFrames = 120u;
+    g_playerModelInFlightId = -1;
+    g_playerModelInFlightPed = nullptr;
+    g_playerModelVerifyFrames = 0;
+    g_playerModelApplyAttempts = 0;
+    g_savedModelMismatchFrames = 0;
+    WritePluginLog(ANDROID_LOG_WARN, "WARN",
+        "World-load skin recovery queued: current model=%d, restoring saved model=%d after 240 stable mismatch frames.",
+        currentModel, savedModelId);
+    g_uiState.lastStatusMessage = "Restoring saved player skin after loading game...";
+}
+
 static void HookedGameProcess() {
     if (g_originalGameProcess) {
         reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
@@ -1545,6 +1597,32 @@ static void HookedGameProcess() {
     void* player = g_findPlayerPed(-1);
     if (!player) {
         damz::ui::SetOverlayGameSessionActive(false);
+        if (g_lastObservedPlayer) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO", "Player ped became unavailable; resetting player-bound animation state for a world/session transition.");
+            if (g_activeCustomBlock && !g_activeCustomBlockName.empty())
+                ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
+            g_activeCustomBlock = nullptr;
+            g_activeCustomBlockIndex = -1;
+            g_activeCustomBlockName.clear();
+            g_activeCustomModel.clear();
+            g_activeHierarchyMap = nullptr;
+            g_activeLocomotionMap = nullptr;
+            g_lastVerifiedPlayerClump = nullptr;
+            g_lastObservedPlayer = nullptr;
+            g_lastObservedModelIndex = -1;
+            g_lastObservedModelName.clear();
+            g_modelProbeFrames = 0;
+            g_playerStableFrames = 0;
+            g_savedModelMismatchFrames = 0;
+            g_savedModelMismatchObserved = -1;
+            const int savedModelId = g_uiState.playerModelId;
+            if (savedModelId >= 0 && savedModelId <= 311 && savedModelId != 74) {
+                g_pendingPlayerModelId.store(savedModelId, std::memory_order_relaxed);
+                g_restorePlayerModelOnStartup.store(true, std::memory_order_relaxed);
+                g_uiState.lastStatusMessage = "Waiting for loaded game player...";
+            }
+            SyncSkinAnimationOverlayState();
+        }
         if (!g_loggedNullPlayer) {
             WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: FindPlayerPed(-1) currently returns null; waiting for player initialization.");
             g_loggedNullPlayer = true;
@@ -1572,6 +1650,7 @@ static void HookedGameProcess() {
         ++g_playerStableFrames;
     }
 
+    MonitorSavedPlayerModel(player);
     ApplyPendingPlayerModel(player);
 
     // Poll at a low frequency so skin changes can be detected without scanning
