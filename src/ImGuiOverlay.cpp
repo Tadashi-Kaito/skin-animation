@@ -14,7 +14,6 @@
 namespace damz::ui {
 namespace {
 
-// GTA SA Android AND_TouchEvent constants
 constexpr int kTouchRelease = 1;
 constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
@@ -33,21 +32,68 @@ static bool g_imguiInitialized = false;
 static bool g_touchHookInstalled = false;
 static void* g_originalTouchEvent = nullptr;
 
+// Menu/in-game detection symbols (zero hardcoded offsets)
+static bool g_gameSymbolsResolved = false;
+static volatile uint8_t* g_userPause = nullptr;
+static volatile uint8_t* g_codePause = nullptr;
+static volatile uint32_t* g_timerMs = nullptr;
+static uint32_t g_lastTimerMs = 0;
+static int g_stalledFrames = 0;
+
 static std::mutex g_touchMutex;
 static std::vector<QueuedTouch> g_touchQueue;
+static std::atomic<bool> g_isVisibleNow { false };
 static std::atomic<bool> g_wantCaptureMouse { false };
 static std::atomic<bool> g_capturedCurrentTouch { false };
-static std::atomic<int> g_viewportW { 0 };
-static std::atomic<int> g_viewportH { 0 };
 
-// Cached last button hit-rect (screen pixels) so the very first tap registers cleanly
-static std::atomic<float> g_lastTouchX { 0.0f };
-static std::atomic<float> g_lastTouchY { 0.0f };
+static void ResolveGameStateSymbols() {
+    if (g_gameSymbolsResolved || !aml) return;
+    void* gameLib = aml->GetLibHandle("libGTASA.so");
+    if (!gameLib) return;
+
+    g_userPause = reinterpret_cast<volatile uint8_t*>(aml->GetSym(gameLib, "_ZN6CTimer11m_UserPauseE"));
+    g_codePause = reinterpret_cast<volatile uint8_t*>(aml->GetSym(gameLib, "_ZN6CTimer11m_CodePauseE"));
+    g_timerMs = reinterpret_cast<volatile uint32_t*>(aml->GetSym(gameLib, "_ZN6CTimer22m_snTimeInMillisecondsE"));
+    g_gameSymbolsResolved = true;
+
+    __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
+                        "Menu-guard symbols: userPause=%p codePause=%p timerMs=%p",
+                        const_cast<const uint8_t*>(g_userPause),
+                        const_cast<const uint8_t*>(g_codePause),
+                        const_cast<const uint32_t*>(g_timerMs));
+}
+
+static bool IsActivelyInGame() {
+    if (!g_state || g_state->activeModelIndex < 0) {
+        return false;
+    }
+
+    ResolveGameStateSymbols();
+
+    if (g_userPause && *g_userPause != 0) {
+        return false;
+    }
+    if (g_codePause && *g_codePause != 0) {
+        return false;
+    }
+    if (g_timerMs) {
+        const uint32_t now = *g_timerMs;
+        if (now == g_lastTimerMs) {
+            if (++g_stalledFrames > 8) {
+                return false;
+            }
+        } else {
+            g_lastTimerMs = now;
+            g_stalledFrames = 0;
+        }
+    }
+    return true;
+}
 
 static void HookedAndTouchEvent(int type, int fingerId, int x, int y) {
-    const bool inGame = (g_state != nullptr && g_state->activeModelIndex >= 0);
+    const bool active = g_isVisibleNow.load(std::memory_order_relaxed);
 
-    if (inGame && g_imguiInitialized && fingerId == 0) {
+    if (active && g_imguiInitialized && fingerId == 0) {
         int action = -1;
         if (type == kTouchPush) {
             action = 0;
@@ -60,8 +106,6 @@ static void HookedAndTouchEvent(int type, int fingerId, int x, int y) {
         if (action >= 0) {
             const float fx = static_cast<float>(x);
             const float fy = static_cast<float>(y);
-            g_lastTouchX.store(fx, std::memory_order_relaxed);
-            g_lastTouchY.store(fy, std::memory_order_relaxed);
 
             {
                 std::lock_guard<std::mutex> lock(g_touchMutex);
@@ -71,16 +115,18 @@ static void HookedAndTouchEvent(int type, int fingerId, int x, int y) {
             }
 
             if (action == 0) {
+                const float scale = (g_state ? g_state->uiScale : 1.0f);
                 const bool overToggle =
-                    (fx >= g_state->toggleBtnX - 16.0f &&
-                     fx <= g_state->toggleBtnX + 160.0f * g_state->uiScale &&
-                     fy >= g_state->toggleBtnY - 16.0f &&
-                     fy <= g_state->toggleBtnY + 80.0f * g_state->uiScale);
-                const bool swallow = g_state->menuOpen || g_wantCaptureMouse.load(std::memory_order_relaxed) || overToggle;
+                    (g_state != nullptr &&
+                     fx >= g_state->toggleBtnX - 18.0f &&
+                     fx <= g_state->toggleBtnX + 120.0f * scale &&
+                     fy >= g_state->toggleBtnY - 18.0f &&
+                     fy <= g_state->toggleBtnY + 64.0f * scale);
+                const bool swallow = (g_state && g_state->menuOpen) ||
+                                     g_wantCaptureMouse.load(std::memory_order_relaxed) ||
+                                     overToggle;
                 g_capturedCurrentTouch.store(swallow, std::memory_order_relaxed);
-                if (swallow) {
-                    return;
-                }
+                if (swallow) return;
             } else if (action == 2) {
                 if (g_capturedCurrentTouch.load(std::memory_order_relaxed) ||
                     g_wantCaptureMouse.load(std::memory_order_relaxed)) {
@@ -104,11 +150,7 @@ static void TryInstallTouchHook() {
     if (g_touchHookInstalled || !aml) return;
 
     void* gameLib = aml->GetLibHandle("libGTASA.so");
-    if (!gameLib) {
-        __android_log_print(ANDROID_LOG_WARN, OVERLAY_TAG,
-                            "Touch hook skipped: libGTASA.so handle not ready.");
-        return;
-    }
+    if (!gameLib) return;
 
     const uintptr_t touchAddr = aml->GetSym(gameLib, "_Z14AND_TouchEventiiii");
     if (!touchAddr) {
@@ -123,10 +165,6 @@ static void TryInstallTouchHook() {
         g_touchHookInstalled = true;
         __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
                             "Touch hook installed on AND_TouchEvent at 0x%lx.",
-                            static_cast<unsigned long>(touchAddr));
-    } else {
-        __android_log_print(ANDROID_LOG_WARN, OVERLAY_TAG,
-                            "Touch hook failed on AND_TouchEvent at 0x%lx.",
                             static_cast<unsigned long>(touchAddr));
     }
 }
@@ -143,7 +181,7 @@ static bool EnsureImGuiReady(int width, int height) {
     io.LogFilename = nullptr;
     io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
-    io.FontGlobalScale = 1.6f * g_state->uiScale;
+    io.FontGlobalScale = 1.65f * g_state->uiScale;
 
     ApplyMaterialFlatTheme(g_state->uiScale);
 
@@ -155,7 +193,7 @@ static bool EnsureImGuiReady(int width, int height) {
 
     g_imguiInitialized = true;
     __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
-                        "Dear ImGui Material Flat overlay initialized (%dx%d).", width, height);
+                        "Dear ImGui modern UI initialized (%dx%d).", width, height);
     return true;
 }
 
@@ -186,14 +224,16 @@ void InitializeOverlay(SkinAnimMenuState* state, const SkinAnimMenuCallbacks* ca
     if (callbacks) {
         g_callbacks = *callbacks;
     }
+    ResolveGameStateSymbols();
     TryInstallTouchHook();
 }
 
 void RenderOverlayFrame(int viewportWidth, int viewportHeight) {
     if (!g_state) return;
 
-    // Hide completely on the main menu (only active once in-game player model is detected).
-    if (g_state->activeModelIndex < 0) {
+    const bool visible = IsActivelyInGame();
+    g_isVisibleNow.store(visible, std::memory_order_relaxed);
+    if (!visible) {
         g_wantCaptureMouse.store(false, std::memory_order_relaxed);
         g_capturedCurrentTouch.store(false, std::memory_order_relaxed);
         return;
@@ -204,9 +244,6 @@ void RenderOverlayFrame(int viewportWidth, int viewportHeight) {
     }
 
     if (!EnsureImGuiReady(viewportWidth, viewportHeight)) return;
-
-    g_viewportW.store(viewportWidth, std::memory_order_relaxed);
-    g_viewportH.store(viewportHeight, std::memory_order_relaxed);
 
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(static_cast<float>(viewportWidth), static_cast<float>(viewportHeight));
@@ -225,7 +262,7 @@ void RenderOverlayFrame(int viewportWidth, int viewportHeight) {
 }
 
 bool HandleOverlayTouch(int action, float x, float y) {
-    if (!g_imguiInitialized || !g_state || g_state->activeModelIndex < 0) return false;
+    if (!g_imguiInitialized || !g_isVisibleNow.load(std::memory_order_relaxed)) return false;
     std::lock_guard<std::mutex> lock(g_touchMutex);
     if (g_touchQueue.size() < 64) {
         g_touchQueue.push_back(QueuedTouch{ action, x, y });
@@ -238,6 +275,7 @@ void ShutdownOverlay() {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui::DestroyContext();
     g_imguiInitialized = false;
+    g_isVisibleNow.store(false, std::memory_order_relaxed);
     g_wantCaptureMouse.store(false, std::memory_order_relaxed);
     g_capturedCurrentTouch.store(false, std::memory_order_relaxed);
 }
