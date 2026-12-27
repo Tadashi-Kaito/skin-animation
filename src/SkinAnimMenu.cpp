@@ -332,13 +332,12 @@ static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     if (ImGui::Begin("##DamzSkinAnimationButton", nullptr, flags)) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.095f, 0.15f, 0.96f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.13f, 0.19f, 0.31f, 0.99f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.29f, 0.48f, 1.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5.0f * scale, 4.0f * scale));
         ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
-        const bool clicked = ImGui::Button("Anim", size);
+        const bool clicked = silta::Button("Anim", {
+            .variant = silta::Variant::primary,
+            .size = silta::Size::lg,
+            .width = silta::fill
+        });
         const bool dragging = ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 5.0f);
         if (dragging) {
             const ImVec2 delta = ImGui::GetIO().MouseDelta;
@@ -347,8 +346,6 @@ static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
         } else if (clicked) {
             state.menuOpen = !state.menuOpen;
         }
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(3);
     }
     ImGui::End();
     ImGui::PopStyleVar();
