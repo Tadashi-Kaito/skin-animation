@@ -309,6 +309,59 @@ static bool IsReadableRange(const void* pointer, size_t size) {
     return readable;
 }
 
+// Read-only address cache for the static animation-association templates used by
+// locomotion hooks. Those hooks can run many times per frame; reopening and parsing
+// /proc/self/maps for every association lookup was avoidable hot-path I/O. These
+// mappings belong to libGTASA and remain stable for the lifetime of this process.
+struct CachedReadableRange {
+    uintptr_t start;
+    uintptr_t end;
+};
+static CachedReadableRange g_cachedReadableRanges[8] = {};
+static size_t g_cachedReadableRangeCount = 0;
+
+static bool IsStaticReadableRangeCached(const void* pointer, size_t size) {
+    if (!pointer || size == 0) return false;
+    const uintptr_t taggedAddress = reinterpret_cast<uintptr_t>(pointer);
+    const uintptr_t address = taggedAddress & static_cast<uintptr_t>(0x00FFFFFFFFFFFFFFULL);
+    if (!address || address > UINTPTR_MAX - size) return false;
+    const uintptr_t rangeEnd = address + size;
+
+    for (size_t i = 0; i < g_cachedReadableRangeCount; ++i) {
+        const CachedReadableRange& cached = g_cachedReadableRanges[i];
+        if (address >= cached.start && rangeEnd <= cached.end) return true;
+    }
+
+    FILE* maps = fopen("/proc/self/maps", "r");
+    if (!maps) return false;
+
+    bool readable = false;
+    char line[512];
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long long start = 0, end = 0;
+        char permissions[5] = {};
+        if (sscanf(line, "%llx-%llx %4s", &start, &end, permissions) == 3 &&
+            permissions[0] == 'r' &&
+            address >= static_cast<uintptr_t>(start) &&
+            rangeEnd <= static_cast<uintptr_t>(end)) {
+            readable = true;
+            const CachedReadableRange found{
+                static_cast<uintptr_t>(start), static_cast<uintptr_t>(end)
+            };
+            if (g_cachedReadableRangeCount < 8) {
+                g_cachedReadableRanges[g_cachedReadableRangeCount++] = found;
+            } else {
+                // Small fixed cache; replace the oldest entry without allocating.
+                for (size_t i = 1; i < 8; ++i) g_cachedReadableRanges[i - 1] = g_cachedReadableRanges[i];
+                g_cachedReadableRanges[7] = found;
+            }
+            break;
+        }
+    }
+    fclose(maps);
+    return readable;
+}
+
 static bool __attribute__((unused)) IsWritableRange(const void* pointer, size_t size) {
     if (!pointer || size == 0) return false;
     const uintptr_t taggedAddress = reinterpret_cast<uintptr_t>(pointer);
@@ -483,7 +536,7 @@ static bool ReadStaticAssocFlags(int assocGroup, int animId, uint16_t* outFlags,
     void* baseAssoc = g_getAnimAssociationById(assocGroup, animId);
     if (!baseAssoc) return false;
     const auto baseAddr = reinterpret_cast<uintptr_t>(baseAssoc);
-    if (!IsReadableRange(baseAssoc, 32)) return false;
+    if (!IsStaticReadableRangeCached(baseAssoc, 32)) return false;
 
     const uint16_t w8  = *reinterpret_cast<const uint16_t*>(baseAddr + 8);
     const uint16_t w10 = *reinterpret_cast<const uint16_t*>(baseAddr + 10);
