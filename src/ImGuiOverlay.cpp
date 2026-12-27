@@ -21,6 +21,7 @@ namespace {
 constexpr int kTouchRelease = 1;
 constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
+constexpr int kTouchCancel  = 4;
 
 constexpr long long kTimerStallTimeoutMs = 350;
 
@@ -187,7 +188,9 @@ static void HookedAndTouchEvent(int type, int fingerId, int x, int y) {
         int action = -1;
         if (type == kTouchPush) {
             action = 0;
-        } else if (type == kTouchRelease) {
+        } else if (type == kTouchRelease || type == kTouchCancel) {
+            // Android sends cancel (4) when the OS interrupts an active touch.
+            // Treat it as release so ImGui never keeps a stuck finger-down state.
             action = 1;
         } else if (type == kTouchMove) {
             action = 2;
