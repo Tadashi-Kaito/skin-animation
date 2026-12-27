@@ -69,7 +69,7 @@ static void SaveLanguagePreference(int language) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot open settings file for writing (errno=%d).", errno);
         return;
     }
-    fprintf(file, "language=%d\\n", language == 1 ? 1 : 0);
+    fprintf(file, "language=%d\n", language == 1 ? 1 : 0);
     const bool ok = fflush(file) == 0;
     const int closeResult = fclose(file);
     if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
