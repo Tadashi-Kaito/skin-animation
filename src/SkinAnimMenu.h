@@ -34,6 +34,7 @@ struct SkinAnimMenuState {
     uint32_t cacheFileCount = 0;
     uint64_t cacheTotalBytes = 0;
     std::vector<std::string> detectedIfpFiles;
+    std::string selectedSkin;
     std::string lastStatusMessage;
 
     // Memory / Pool stats
@@ -62,6 +63,7 @@ struct SkinAnimMenuCallbacks {
     std::function<void()> onSaveConfig;
     std::function<void(int)> onLanguageChanged;
     std::function<void()> onSettingsChanged;
+    std::function<void(const std::string&)> onSkinSelected;
 };
 
 // Applies a minimalist dark Material Flat theme tuned for Android touchscreens.
