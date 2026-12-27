@@ -103,15 +103,13 @@ static void LogVisibilityTransition(bool visible, const char* reason, long long 
     if (!visible) {
         g_lastHideReason = reason;
     }
-    WriteUiLog("Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u, pauseCandidate=%d, pauseStableMs=%lld, touchHook=%d)",
+    WriteUiLog("Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u, touchHook=%d)",
                visible ? "VISIBLE" : "HIDDEN",
                reason ? reason : "ok",
                g_state ? g_state->activeModelIndex : -1,
                g_userPause ? static_cast<int>(*g_userPause) : -1,
                g_codePause ? static_cast<int>(*g_codePause) : -1,
                g_timerMs ? *g_timerMs : 0u,
-               g_pauseCandidate ? 1 : 0,
-               pauseStableMs,
                g_touchHookInstalled ? 1 : 0);
 }
 
