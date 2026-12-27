@@ -40,7 +40,7 @@ void ScanDirectory(const std::string& directory, const std::string& wanted,
         const auto dot = name.find_last_of('.');
         if (dot == std::string::npos) continue;
         if (Upper(name.substr(dot)) == ".IFP" &&
-            Upper(name.substr(0, dot)) == wanted) {
+            (wanted.empty() || Upper(name.substr(0, dot)) == wanted)) {
             matches.push_back(fullPath);
         }
     }
@@ -85,4 +85,19 @@ std::vector<std::string> SkinNameResolver::FindMatchingIFPs(const std::string& m
 std::string SkinNameResolver::ResolveIFP(const std::string& modelName) const {
     const auto matches = FindMatchingIFPs(modelName);
     return matches.empty() ? std::string() : matches.front();
+}
+
+std::vector<std::string> SkinNameResolver::FindAllIFPs() const {
+    std::vector<std::string> matches;
+    for (const std::string& root : m_roots) {
+        if (!IsDirectory(root)) continue;
+        std::vector<std::string> rootMatches;
+        ScanDirectory(root, std::string(), m_recursive, 0, rootMatches);
+        std::sort(rootMatches.begin(), rootMatches.end());
+        for (const std::string& path : rootMatches) {
+            if (std::find(matches.begin(), matches.end(), path) == matches.end())
+                matches.push_back(path);
+        }
+    }
+    return matches;
 }
