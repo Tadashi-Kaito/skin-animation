@@ -15,8 +15,7 @@
 #include "IFPInspector.h"
 #include "IFPBlockRewriter.h"
 #include "ImGuiOverlay.h"
-#include <EGL/egl.h>
-#include <dlfcn.h>
+#include <plugin-sdk/game_sa/Events.h>
 #include "AnimationPoolBudget.h"
 #include <vector>
 #include <unordered_map>
@@ -53,20 +52,18 @@ static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
     callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); };
     return callbacks;
 }();
-static void* g_originalEglSwapBuffers = nullptr;
-static bool g_eglHookInstalled = false;
+static bool g_skinAnimUiInitialized = false;
 
-static EGLBoolean HookedEglSwapBuffers(EGLDisplay display, EGLSurface surface) {
-    if (g_originalEglSwapBuffers) {
-        EGLint width = 0, height = 0;
-        if (eglQuerySurface(display, surface, EGL_WIDTH, &width) == EGL_TRUE &&
-            eglQuerySurface(display, surface, EGL_HEIGHT, &height) == EGL_TRUE &&
-            width > 0 && height > 0 && width <= 8192 && height <= 8192) {
-            damz::ui::RenderOverlayFrame(width, height);
-        }
-        return reinterpret_cast<EGLBoolean (*)(EGLDisplay, EGLSurface)>(g_originalEglSwapBuffers)(display, surface);
-    }
-    return EGL_FALSE;
+static void EnsureSkinAnimationUI() {
+    if (g_skinAnimUiInitialized) return;
+    ApplyOverlaySettings();
+    damz::ui::InitializeOverlay(&g_uiState, &g_uiCallbacks);
+    g_skinAnimUiInitialized = true;
+}
+
+static void ShutdownSkinAnimationUI() {
+    damz::ui::ShutdownOverlay();
+    g_skinAnimUiInitialized = false;
 }
 
 // The matching Android 2.10 source calls CGame::Process() from Idle().
@@ -1384,22 +1381,12 @@ ON_MOD_PRELOAD() {
 }
 
 static void InstallSkinAnimationOverlay() {
-    ApplyOverlaySettings();
-    damz::ui::InitializeOverlay(&g_uiState, &g_uiCallbacks);
-    void* eglLib = dlopen("libEGL.so", RTLD_NOW);
-    void* swapAddress = eglLib ? dlsym(eglLib, "eglSwapBuffers") : dlsym(RTLD_DEFAULT, "eglSwapBuffers");
-    if (!swapAddress) {
-        LOGW("ImGui overlay render hook skipped: eglSwapBuffers was not found.");
-        return;
-    }
-    if (aml && aml->Hook(swapAddress, reinterpret_cast<void*>(&HookedEglSwapBuffers),
-                         &g_originalEglSwapBuffers)) {
-        g_eglHookInstalled = true;
-        LOGI("ImGui overlay render hook installed on eglSwapBuffers.");
-    } else {
-        LOGW("ImGui overlay render hook failed; menu will not be drawn.");
-    }
+    Events::shutdownRwEvent += ShutdownSkinAnimationUI;
+    Events::initRwEvent += EnsureSkinAnimationUI;
+    Events::drawingEvent.after += EnsureSkinAnimationUI;
+    EnsureSkinAnimationUI();
 }
+
 
 ON_MOD_LOAD() {
     if (!aml) {
