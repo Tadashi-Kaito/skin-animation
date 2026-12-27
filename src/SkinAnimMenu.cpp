@@ -131,15 +131,20 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                  selectedFound);
 
     ImGui::Spacing();
-    ImGui::TextDisabled(T("%zu IFP FILES FOUND", "%zu FILE IFP DITEMUKAN"),
-                        state.detectedIfpFiles.size());
+    char profileCount[64];
+    std::snprintf(profileCount, sizeof(profileCount),
+                  T("%zu IFP FILES FOUND", "%zu FILE IFP DITEMUKAN"),
+                  state.detectedIfpFiles.size());
+    silta::Badge(profileCount, {.variant = silta::Variant::secondary});
     ImGui::Spacing();
 
     {
         if (state.detectedIfpFiles.empty()) {
-            ImGui::TextWrapped("%s", T(
-                "No IFP files detected yet. Keep original files in Animations; Prepared is used for processed files.",
-                "Belum ada file IFP yang terdeteksi. Simpan file asli di Animations; Prepared digunakan untuk file yang sudah diproses."));
+            DrawInfoCard("empty-profiles",
+                T("No IFP profiles detected", "Belum ada profil IFP"),
+                T("Place original .ifp files in the Animations folder. Prepared is reserved for processed copies.",
+                  "Letakkan file .ifp asli di folder Animations. Prepared khusus untuk salinan yang sudah diproses."),
+                T("WAITING FOR FILES", "MENUNGGU FILE"), false);
         } else {
             int shown = 0;
             for (const std::string& file : state.detectedIfpFiles) {
@@ -160,8 +165,10 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                 ++shown;
             }
             if (shown == 0)
-                ImGui::TextDisabled("%s", T("No matching profile. Try another ID or name.",
-                                           "Profil tidak ditemukan. Coba ID atau nama lain."));
+                DrawInfoCard("no-search-match",
+                    T("No matching profile", "Profil tidak ditemukan"),
+                    T("Try another skin ID or profile name.", "Coba ID skin atau nama profil lain."),
+                    T("NO RESULTS", "TIDAK ADA HASIL"), false);
         }
     }
 }
@@ -230,7 +237,8 @@ static void DrawModules(SkinAnimMenuState& state,
 
     if (!state.lastStatusMessage.empty()) {
         ImGui::Spacing();
-        ImGui::TextWrapped("%s", state.lastStatusMessage.c_str());
+        DrawInfoCard("animation-status", T("Latest status", "Status terakhir"),
+                     state.lastStatusMessage.c_str(), T("PLUGIN STATUS", "STATUS PLUGIN"), true);
     }
 }
 
@@ -249,13 +257,19 @@ static void DrawCache(SkinAnimMenuState& state) {
              false, ImVec2(-1.0f, 68.0f));
 
     ImGui::Spacing();
-    ImGui::TextDisabled(T("%zu DETECTED IFP PROFILES", "%zu PROFIL IFP TERDETEKSI"),
-                        state.detectedIfpFiles.size());
+    char detectedCount[64];
+    std::snprintf(detectedCount, sizeof(detectedCount),
+                  T("%zu DETECTED IFP PROFILES", "%zu PROFIL IFP TERDETEKSI"),
+                  state.detectedIfpFiles.size());
+    silta::Badge(detectedCount, {.variant = silta::Variant::secondary});
     ImGui::Spacing();
 
     {
         if (state.detectedIfpFiles.empty()) {
-            ImGui::TextDisabled("%s", T("No IFP files found.", "Tidak ada file IFP ditemukan."));
+            DrawInfoCard("empty-cache", T("No IFP files found", "Tidak ada file IFP"),
+                         T("Detected original animation files will appear here.",
+                           "File animasi asli yang terdeteksi akan muncul di sini."),
+                         T("EMPTY", "KOSONG"), false);
         } else {
             for (size_t i = 0; i < state.detectedIfpFiles.size(); ++i) {
                 const std::string stem = SkinStem(state.detectedIfpFiles[i]);
@@ -300,9 +314,11 @@ static void DrawSettings(SkinAnimMenuState& state,
         ImGui::GetContentRegionAvail().x, callbacks);
 
     ImGui::Spacing();
-    ImGui::TextWrapped("%s", T(
-        "Original IFP files stay in Animations. Prepared is reserved for processed copies.",
-        "File IFP asli tetap berada di Animations. Folder Prepared khusus untuk salinan hasil proses."));
+    DrawInfoCard("file-folder-guidance",
+        T("Folder structure", "Struktur folder"),
+        T("Original IFP files stay in Animations. Prepared is reserved for processed copies.",
+          "File IFP asli tetap berada di Animations. Folder Prepared khusus untuk salinan hasil proses."),
+        T("FILE GUIDANCE", "PANDUAN FILE"), true);
 }
 
 static void DrawFloatingButton(SkinAnimMenuState& state, float scale) {
