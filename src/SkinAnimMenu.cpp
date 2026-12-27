@@ -478,20 +478,26 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::SetCursorPos(ImVec2(15,38));
             ImGui::TextDisabled("%s",T("Damz Skin Animation control panel","Panel kontrol Damz Skin Animation"));
             ImGui::EndChild();
-            ImGui::SetCursorPosX(10);
-            const char* tabs[4]={T("Profiles","Profil"),T("Controls","Kontrol"),T("Inventory","Daftar file"),T("Preferences","Preferensi")};
-            const float tabW=std::max(62.0f,(ImGui::GetContentRegionAvail().x-18.0f)/4.0f);
-            for(int i=0;i<4;++i) {
-                ImGui::PushID(20+i);
-                ImGui::PushStyleColor(ImGuiCol_Button,activePage==i?ImVec4(.30f,.19f,.42f,1):ImVec4(.06f,.06f,.07f,0));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.20f,.15f,.27f,1));
-                if(ImGui::Button(tabs[i],ImVec2(tabW,32))) activePage=i;
-                ImGui::PopStyleColor(2);
-                ImGui::PopID();
-                if(i<3) ImGui::SameLine(0,3);
-            }
-            ImGui::SetCursorPosX(10);
+            // A single, non-interactive section tab mirrors the reference layout.
+            // Page navigation lives only in the left sidebar; this avoids duplicate controls.
+            const char* sectionTabs[4]={
+                T("My details","Profil skin"),
+                T("Controls","Kontrol"),
+                T("Inventory","Daftar file"),
+                T("Preferences","Preferensi")
+            };
+            ImGui::SetCursorPosX(12.0f);
+            const ImVec2 tabStart=ImGui::GetCursorScreenPos();
+            ImGui::TextUnformatted(sectionTabs[activePage]);
+            const ImVec2 tabEnd=ImGui::GetItemRectMax();
+            ImGui::GetWindowDrawList()->AddLine(
+                ImVec2(tabStart.x,tabEnd.y+8.0f),
+                ImVec2(tabEnd.x+12.0f,tabEnd.y+8.0f),
+                ImGui::GetColorU32(ImVec4(.78f,.68f,.98f,1.0f)),2.0f);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY()+14.0f);
+            ImGui::SetCursorPosX(10.0f);
             ImGui::Separator();
+            ImGui::PushID(activePage);
             ImGui::BeginChild("##ScrollablePageContent",ImVec2(0,-1),false);
             ImGui::SetCursorPosX(12);
             ImGui::SetCursorPosY(ImGui::GetCursorPosY()+8);
@@ -502,6 +508,7 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             else DrawSettings(state,callbacks);
             ImGui::PopStyleVar();
             ImGui::EndChild();
+            ImGui::PopID();
             ImGui::EndChild();
         }
         ImGui::End();
