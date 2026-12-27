@@ -222,77 +222,82 @@ void SetInterfaceLanguage(int language) {
 void ApplyMaterialFlatTheme(float uiScale) {
     const float scale = std::clamp(uiScale, 0.85f, 1.20f);
     ImGuiIO& io = ImGui::GetIO();
-    // Prefer Android's bundled Roboto family for a clean compact gaming UI.
-    // Fall back to ImGui's built-in font if the system font is unavailable.
     if (io.Fonts && io.Fonts->Fonts.Size == 1) {
-        ImFont* roboto = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 18.0f * scale);
+        ImFont* roboto = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 17.0f * scale);
         if (roboto) io.FontDefault = roboto;
     }
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.ScaleAllSizes(scale);
-    style.Alpha = 1.0f;
-    style.WindowRounding = 17.0f;
-    style.ChildRounding = 12.0f;
-    style.FrameRounding = 9.0f;
-    style.PopupRounding = 10.0f;
-    style.ScrollbarRounding = 7.0f;
-    style.GrabRounding = 7.0f;
-    style.TabRounding = 8.0f;
-    style.WindowBorderSize = 1.0f;
-    style.ChildBorderSize = 1.0f;
-    style.FrameBorderSize = 0.0f;
-    style.WindowPadding = ImVec2(15.0f, 13.0f);
-    style.FramePadding = ImVec2(10.0f, 7.0f);
-    style.ItemSpacing = ImVec2(9.0f, 8.0f);
-    style.ItemInnerSpacing = ImVec2(7.0f, 6.0f);
-    style.IndentSpacing = 17.0f;
-    style.ScrollbarSize = 8.0f;
 
-    ImVec4* colors = style.Colors;
-    colors[ImGuiCol_Text] = ImVec4(0.93f, 0.95f, 0.99f, 1.0f);
-    colors[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.57f, 0.67f, 1.0f);
-    colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.048f, 0.90f);
-    colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.090f, 0.125f, 0.52f);
-    colors[ImGuiCol_PopupBg] = ImVec4(0.055f, 0.065f, 0.095f, 0.96f);
-    colors[ImGuiCol_Border] = ImVec4(0.34f, 0.39f, 0.52f, 0.22f);
-    colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    colors[ImGuiCol_FrameBg] = ImVec4(0.13f, 0.15f, 0.21f, 0.72f);
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.19f, 0.23f, 0.33f, 0.86f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.23f, 0.28f, 0.42f, 0.94f);
-    colors[ImGuiCol_CheckMark] = ImVec4(0.57f, 0.64f, 1.0f, 1.0f);
-    colors[ImGuiCol_SliderGrab] = ImVec4(0.43f, 0.52f, 0.92f, 0.88f);
-    colors[ImGuiCol_SliderGrabActive] = ImVec4(0.62f, 0.69f, 1.0f, 1.0f);
-    colors[ImGuiCol_Button] = ImVec4(0.15f, 0.18f, 0.26f, 0.76f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.22f, 0.27f, 0.40f, 0.92f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(0.29f, 0.35f, 0.54f, 0.98f);
-    colors[ImGuiCol_Header] = ImVec4(0.15f, 0.19f, 0.29f, 0.72f);
-    colors[ImGuiCol_HeaderHovered] = ImVec4(0.21f, 0.26f, 0.40f, 0.88f);
-    colors[ImGuiCol_HeaderActive] = ImVec4(0.27f, 0.33f, 0.51f, 0.96f);
-    colors[ImGuiCol_Tab] = ImVec4(0.085f, 0.105f, 0.15f, 0.60f);
-    colors[ImGuiCol_TabHovered] = ImVec4(0.20f, 0.25f, 0.39f, 0.88f);
-    colors[ImGuiCol_TabSelected] = ImVec4(0.19f, 0.24f, 0.39f, 0.94f);
-    colors[ImGuiCol_TabDimmed] = ImVec4(0.065f, 0.080f, 0.115f, 0.65f);
-    colors[ImGuiCol_TabDimmedSelected] = ImVec4(0.14f, 0.18f, 0.29f, 0.90f);
-    colors[ImGuiCol_Separator] = ImVec4(0.34f, 0.39f, 0.52f, 0.24f);
-    colors[ImGuiCol_SeparatorHovered] = ImVec4(0.48f, 0.57f, 0.83f, 0.70f);
-    colors[ImGuiCol_SeparatorActive] = ImVec4(0.56f, 0.65f, 0.98f, 0.94f);
-    colors[ImGuiCol_ResizeGrip] = ImVec4(0.36f, 0.44f, 0.72f, 0.25f);
-    colors[ImGuiCol_ResizeGripHovered] = ImVec4(0.47f, 0.56f, 0.88f, 0.65f);
-    colors[ImGuiCol_ResizeGripActive] = ImVec4(0.57f, 0.66f, 1.0f, 0.90f);
-    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.02f, 0.03f, 0.05f, 0.18f);
-    colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.28f, 0.33f, 0.46f, 0.52f);
-    colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.40f, 0.47f, 0.65f, 0.76f);
-    colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.49f, 0.58f, 0.82f, 0.94f);
-    colors[ImGuiCol_PlotHistogram] = ImVec4(0.48f, 0.57f, 0.95f, 0.90f);
-    colors[ImGuiCol_PlotHistogramHovered] = ImVec4(0.62f, 0.70f, 1.0f, 1.0f);
+    ImGuiStyle& s = ImGui::GetStyle();
+    s.ScaleAllSizes(scale);
+    s.Alpha = 1.0f;
+    s.WindowRounding = 18.0f;
+    s.ChildRounding = 14.0f;
+    s.FrameRounding = 10.0f;
+    s.PopupRounding = 12.0f;
+    s.ScrollbarRounding = 8.0f;
+    s.GrabRounding = 8.0f;
+    s.WindowBorderSize = 1.0f;
+    s.ChildBorderSize = 1.0f;
+    s.FrameBorderSize = 1.0f;
+    s.WindowPadding = ImVec2(16.0f, 14.0f);
+    s.FramePadding = ImVec2(11.0f, 8.0f);
+    s.ItemSpacing = ImVec2(9.0f, 9.0f);
+    s.ItemInnerSpacing = ImVec2(7.0f, 6.0f);
+    s.ScrollbarSize = 7.0f;
+
+    ImVec4* c = s.Colors;
+    c[ImGuiCol_Text]                 = ImVec4(0.91f, 0.95f, 0.98f, 1.00f);
+    c[ImGuiCol_TextDisabled]         = ImVec4(0.48f, 0.57f, 0.66f, 1.00f);
+    c[ImGuiCol_WindowBg]             = ImVec4(0.025f, 0.045f, 0.070f, 0.96f);
+    c[ImGuiCol_ChildBg]              = ImVec4(0.055f, 0.085f, 0.120f, 0.72f);
+    c[ImGuiCol_PopupBg]              = ImVec4(0.035f, 0.060f, 0.090f, 0.98f);
+    c[ImGuiCol_Border]               = ImVec4(0.25f, 0.48f, 0.58f, 0.25f);
+    c[ImGuiCol_BorderShadow]         = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_FrameBg]              = ImVec4(0.075f, 0.125f, 0.165f, 0.94f);
+    c[ImGuiCol_FrameBgHovered]       = ImVec4(0.10f, 0.20f, 0.25f, 1.00f);
+    c[ImGuiCol_FrameBgActive]        = ImVec4(0.10f, 0.25f, 0.30f, 1.00f);
+    c[ImGuiCol_CheckMark]            = ImVec4(0.28f, 0.88f, 0.76f, 1.00f);
+    c[ImGuiCol_SliderGrab]           = ImVec4(0.18f, 0.70f, 0.68f, 1.00f);
+    c[ImGuiCol_SliderGrabActive]     = ImVec4(0.32f, 0.94f, 0.82f, 1.00f);
+    c[ImGuiCol_Button]               = ImVec4(0.085f, 0.16f, 0.20f, 0.92f);
+    c[ImGuiCol_ButtonHovered]        = ImVec4(0.10f, 0.28f, 0.31f, 1.00f);
+    c[ImGuiCol_ButtonActive]         = ImVec4(0.12f, 0.38f, 0.39f, 1.00f);
+    c[ImGuiCol_Header]               = ImVec4(0.08f, 0.23f, 0.25f, 0.76f);
+    c[ImGuiCol_HeaderHovered]        = ImVec4(0.10f, 0.34f, 0.34f, 0.92f);
+    c[ImGuiCol_HeaderActive]         = ImVec4(0.12f, 0.42f, 0.40f, 1.00f);
+    c[ImGuiCol_Tab]                  = ImVec4(0.055f, 0.11f, 0.14f, 1.00f);
+    c[ImGuiCol_TabHovered]           = ImVec4(0.10f, 0.30f, 0.31f, 1.00f);
+    c[ImGuiCol_TabSelected]          = ImVec4(0.08f, 0.34f, 0.32f, 1.00f);
+    c[ImGuiCol_TabDimmed]            = ImVec4(0.045f, 0.085f, 0.11f, 1.00f);
+    c[ImGuiCol_TabDimmedSelected]    = ImVec4(0.07f, 0.22f, 0.22f, 1.00f);
+    c[ImGuiCol_Separator]            = ImVec4(0.25f, 0.48f, 0.58f, 0.22f);
+    c[ImGuiCol_SeparatorHovered]     = ImVec4(0.20f, 0.72f, 0.68f, 0.75f);
+    c[ImGuiCol_SeparatorActive]      = ImVec4(0.30f, 0.92f, 0.80f, 1.00f);
+    c[ImGuiCol_ScrollbarBg]          = ImVec4(0.015f, 0.03f, 0.045f, 0.30f);
+    c[ImGuiCol_ScrollbarGrab]        = ImVec4(0.16f, 0.32f, 0.36f, 0.70f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.20f, 0.52f, 0.53f, 0.90f);
+    c[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.25f, 0.72f, 0.67f, 1.00f);
+}
+
+static void DrawNavItem(const char* label, int page, int& activePage, float width) {
+    const bool active = activePage == page;
+    if (active) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.39f, 0.36f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.12f, 0.45f, 0.41f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 1.0f, 0.97f, 1.0f));
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.105f, 0.14f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.09f, 0.20f, 0.23f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.62f, 0.72f, 0.78f, 1.0f));
+    }
+    if (ImGui::Button(label, ImVec2(width, 38.0f))) activePage = page;
+    ImGui::PopStyleColor(3);
 }
 
 void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& callbacks) {
     const float scale = std::clamp(state.uiScale, 0.85f, 1.20f);
     const ImVec2 display = ImGui::GetIO().DisplaySize;
 
-    // Android may recreate/rotate the viewport while the plugin remains loaded.
-    // Re-anchor the floating button and release any stale press from the old orientation.
     static ImVec2 previousDisplay(0.0f, 0.0f);
     if (previousDisplay.x > 0.0f && previousDisplay.y > 0.0f &&
         (previousDisplay.x != display.x || previousDisplay.y != display.y)) {
@@ -304,42 +309,95 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     previousDisplay = display;
 
     if (state.menuOpen) {
-        const float width = std::max(260.0f, std::min(display.x * 0.88f, 540.0f * scale));
-        const float height = std::max(220.0f, std::min(display.y * 0.78f, 540.0f * scale));
-        ImGui::SetNextWindowPos(ImVec2((display.x - width) * 0.5f,
-                                      (display.y - height) * 0.5f), ImGuiCond_Always);
+        const float width = std::max(270.0f, std::min(display.x * 0.91f, 570.0f * scale));
+        const float height = std::max(250.0f, std::min(display.y * 0.84f, 610.0f * scale));
+        ImGui::SetNextWindowPos(ImVec2((display.x - width) * 0.5f, (display.y - height) * 0.5f), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar;
 
-        const ImGuiWindowFlags flags =
-            ImGuiWindowFlags_NoCollapse |
-            ImGuiWindowFlags_NoSavedSettings |
-            ImGuiWindowFlags_NoResize;
-
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 15.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
-        if (ImGui::Begin(T("SKIN ANIMATION", "ANIMASI SKIN"), &state.menuOpen, flags)) {
-            const float settingsWidth = ImGui::GetFrameHeight();
-            const float saveWidth = ImGui::CalcTextSize(T("Save", "Simpan")).x + 28.0f;
-            const float navWidth = std::max(0.0f, ImGui::GetContentRegionAvail().x - settingsWidth - saveWidth - 34.0f);
-            const float skinWidth = navWidth * 0.38f;
-            const float moduleWidth = navWidth * 0.36f;
-            const float cacheWidth = std::max(42.0f, navWidth - skinWidth - moduleWidth - 12.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 13.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.62f, 0.62f, 0.40f));
+        if (ImGui::Begin("##DamzSkinAnimationPanel", &state.menuOpen, flags)) {
             static int activePage = 0;
-            if (ImGui::Button(T("Skin", "Skin"), ImVec2(skinWidth, ImGui::GetFrameHeight()))) activePage = 0;
-            ImGui::SameLine(0.0f, 4.0f);
-            if (ImGui::Button(T("Modules", "Modul"), ImVec2(moduleWidth, ImGui::GetFrameHeight()))) activePage = 1;
-            ImGui::SameLine(0.0f, 4.0f);
-            if (ImGui::Button("Cache", ImVec2(cacheWidth, ImGui::GetFrameHeight()))) activePage = 2;
-            ImGui::SameLine(0.0f, 8.0f);
+            const float avail = ImGui::GetContentRegionAvail().x;
+
+            // Header: compact brandless title area with a clear state indicator.
+            ImGui::TextColored(ImVec4(0.35f, 0.91f, 0.79f, 1.0f), "%s",
+                               T("SKIN ANIMATION", "ANIMASI SKIN"));
+            ImGui::SameLine();
+            ImGui::TextDisabled(" / %s", T("MANAGER", "PENGELOLA"));
+            ImGui::SameLine(avail - 27.0f);
+            if (ImGui::SmallButton("X")) state.menuOpen = false;
+            ImGui::TextDisabled("%s", T("Manage per-skin animation profiles", "Kelola profil animasi setiap skin"));
+            ImGui::Spacing();
+
+            // Current player card.
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.15f, 0.17f, 0.90f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
+            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 67.0f), true,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                ImGui::TextDisabled("%s", T("CURRENT PLAYER", "KARAKTER SAAT INI"));
+                ImGui::SameLine();
+                ImGui::TextColored(state.customActive ? ImVec4(0.30f, 0.91f, 0.68f, 1.0f)
+                                                       : ImVec4(0.91f, 0.69f, 0.34f, 1.0f),
+                                   "%s", state.customActive ? T("● ACTIVE", "● AKTIF") : T("● STANDBY", "● SIAGA"));
+                ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("ID %d  |  %u %s", state.activeModelIndex,
+                                    state.activeMappedAnims, T("animations", "animasi"));
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+
+            ImGui::Spacing();
+            // Full-width segmented navigation; selected state is visually distinct.
+            const float gap = 6.0f;
+            const float navW = (ImGui::GetContentRegionAvail().x - gap * 2.0f) / 3.0f;
+            DrawNavItem(T("SKINS", "SKIN"), 0, activePage, navW);
+            ImGui::SameLine(0.0f, gap);
+            DrawNavItem(T("MODULES", "MODUL"), 1, activePage, navW);
+            ImGui::SameLine(0.0f, gap);
+            DrawNavItem("CACHE", 2, activePage, navW);
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            if (activePage == 0) {
+                DrawSkinManager(state, callbacks);
+            } else if (activePage == 1) {
+                DrawModules(state, callbacks);
+            } else {
+                DrawCache(state, callbacks);
+            }
+
+            // Settings and save are kept in a slim footer instead of crowding the tabs.
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.13f, 0.16f, 0.96f));
             if (DrawSettingsButton()) ImGui::OpenPopup("##DamzLanguageSettings");
-            ImGui::SameLine(0.0f, 6.0f);
-            if (ImGui::Button(T("Save", "Simpan"))) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", T("LANGUAGE", "BAHASA"));
+            ImGui::SameLine();
+            if (ImGui::SmallButton(g_language == 0 ? "English" : "Indonesia")) {
+                ImGui::OpenPopup("##DamzLanguageSettings");
+            }
+            ImGui::SameLine();
+            const float saveW = 92.0f;
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - saveW));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.42f, 0.37f, 1.0f));
+            if (ImGui::Button(T("SAVE", "SIMPAN"), ImVec2(saveW, 32.0f))) {
                 if (callbacks.onSaveConfig) callbacks.onSaveConfig();
             }
+            ImGui::PopStyleColor();
+            ImGui::PopStyleColor();
+
             if (ImGui::BeginPopup("##DamzLanguageSettings")) {
-                ImGui::TextUnformatted(T("Settings", "Pengaturan"));
+                ImGui::TextUnformatted(T("Interface language", "Bahasa antarmuka"));
                 ImGui::Separator();
-                ImGui::TextDisabled("%s", T("Interface language", "Bahasa antarmuka"));
                 if (ImGui::Selectable("English", g_language == 0)) {
                     g_language = 0;
                     if (callbacks.onLanguageChanged) callbacks.onLanguageChanged(g_language);
@@ -350,39 +408,12 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
                 }
                 ImGui::EndPopup();
             }
-            ImGui::Spacing();
-            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.115f, 0.17f, 0.78f));
-            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 66.0f), true,
-                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-                ImGui::TextDisabled("%s", T("CURRENT PLAYER", "KARAKTER SAAT INI"));
-                ImGui::SameLine();
-                ImGui::TextColored(state.customActive ? ImVec4(0.40f, 0.88f, 0.65f, 1.0f)
-                                                       : ImVec4(0.86f, 0.70f, 0.36f, 1.0f),
-                                   "%s", state.customActive ? T("ACTIVE", "AKTIF") : T("STANDBY", "SIAGA"));
-                ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
-                ImGui::SameLine();
-                ImGui::TextDisabled("ID %d   •   %u %s", state.activeModelIndex,
-                                    state.activeMappedAnims, T("mapped", "animasi"));
-            }
-            ImGui::EndChild();
-            ImGui::PopStyleColor();
-            ImGui::PopStyleVar();
-            ImGui::Spacing();
-            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-            if (ImGui::BeginChild("##SkinAnimPageContent", ImVec2(0.0f, 0.0f), false)) {
-                if (activePage == 0) DrawSkinManager(state, callbacks);
-                else if (activePage == 1) DrawModules(state, callbacks);
-                else DrawCache(state, callbacks);
-            }
-            ImGui::EndChild();
-            ImGui::PopStyleVar();
         }
         ImGui::End();
+        ImGui::PopStyleColor();
         ImGui::PopStyleVar(2);
     }
 
-    // Keep the floating control above the menu; its input and action are unchanged.
     DrawFloatingButton(state, scale);
 }
 
