@@ -2,6 +2,7 @@
 
 #include <android/log.h>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <vector>
 #include <GLES3/gl3.h>
@@ -18,10 +19,9 @@ constexpr int kTouchRelease = 1;
 constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
 
-// Hide quickly when CTimer stalls (map/pause/main menu) and require a few
-// consecutive live ticks before showing so transition frames never flash.
-constexpr int kMaxStalledFramesBeforeHide = 1;
-constexpr int kMinActiveFramesToShow      = 3;
+// Use wall-clock timeout so 30 FPS gameplay rendered on a 60 Hz EGL swap
+// never falsely hides the overlay, while map/pause/main-menu still hides quickly.
+constexpr long long kTimerStallTimeoutMs = 250;
 
 struct QueuedTouch {
     int action; // 0 = down, 1 = up, 2 = move
@@ -44,8 +44,8 @@ static volatile uint8_t* g_codePause = nullptr;
 static volatile uint32_t* g_timerMs = nullptr;
 static uint32_t g_lastTimerMs = 0;
 static bool g_hasTimerBaseline = false;
-static int g_stalledFrames = 0;
-static int g_activeFrames = 0;
+static bool g_timerEverAdvanced = false;
+static std::chrono::steady_clock::time_point g_lastTimerChangeAt {};
 static bool g_lastLoggedVisible = false;
 static const char* g_lastHideReason = "init";
 
@@ -55,7 +55,7 @@ static std::atomic<bool> g_isVisibleNow { false };
 static std::atomic<bool> g_wantCaptureMouse { false };
 static std::atomic<bool> g_capturedCurrentTouch { false };
 
-static void LogVisibilityTransition(bool visible, const char* reason) {
+static void LogVisibilityTransition(bool visible, const char* reason, long long stalledMs = 0) {
     if (visible == g_lastLoggedVisible && (visible || reason == g_lastHideReason)) {
         return;
     }
@@ -64,13 +64,14 @@ static void LogVisibilityTransition(bool visible, const char* reason) {
         g_lastHideReason = reason;
     }
     __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
-                        "Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u)",
+                        "Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u, stalledMs=%lld)",
                         visible ? "VISIBLE" : "HIDDEN",
                         reason ? reason : "ok",
                         g_state ? g_state->activeModelIndex : -1,
                         g_userPause ? static_cast<int>(*g_userPause) : -1,
                         g_codePause ? static_cast<int>(*g_codePause) : -1,
-                        g_timerMs ? *g_timerMs : 0u);
+                        g_timerMs ? *g_timerMs : 0u,
+                        stalledMs);
 }
 
 static void ResolveGameStateSymbols() {
@@ -92,8 +93,6 @@ static void ResolveGameStateSymbols() {
 
 static bool IsActivelyInGame() {
     if (!g_state || g_state->activeModelIndex < 0) {
-        g_activeFrames = 0;
-        g_stalledFrames = 0;
         g_hasTimerBaseline = false;
         LogVisibilityTransition(false, "no_model");
         return false;
@@ -102,55 +101,33 @@ static bool IsActivelyInGame() {
     ResolveGameStateSymbols();
 
     if (g_userPause && *g_userPause != 0) {
-        g_activeFrames = 0;
-        g_stalledFrames = 0;
-        if (g_timerMs) {
-            g_lastTimerMs = *g_timerMs;
-            g_hasTimerBaseline = true;
-        }
         LogVisibilityTransition(false, "user_pause");
         return false;
     }
 
     if (g_codePause && *g_codePause != 0) {
-        g_activeFrames = 0;
-        g_stalledFrames = 0;
-        if (g_timerMs) {
-            g_lastTimerMs = *g_timerMs;
-            g_hasTimerBaseline = true;
-        }
         LogVisibilityTransition(false, "code_pause");
         return false;
     }
 
     if (g_timerMs) {
-        const uint32_t now = *g_timerMs;
+        const auto nowClock = std::chrono::steady_clock::now();
+        const uint32_t nowTimer = *g_timerMs;
         if (!g_hasTimerBaseline) {
-            g_lastTimerMs = now;
+            g_lastTimerMs = nowTimer;
+            g_lastTimerChangeAt = nowClock;
             g_hasTimerBaseline = true;
-            g_activeFrames = 0;
-            g_stalledFrames = 0;
-            LogVisibilityTransition(false, "timer_sync");
-            return false;
-        }
-
-        if (now == g_lastTimerMs) {
-            if (++g_stalledFrames > kMaxStalledFramesBeforeHide) {
-                g_activeFrames = 0;
-                LogVisibilityTransition(false, "timer_stalled");
+        } else if (nowTimer != g_lastTimerMs) {
+            g_lastTimerMs = nowTimer;
+            g_lastTimerChangeAt = nowClock;
+            g_timerEverAdvanced = true;
+        } else if (g_timerEverAdvanced) {
+            const long long stalledMs =
+                std::chrono::duration_cast<std::chrono::milliseconds>(nowClock - g_lastTimerChangeAt).count();
+            if (stalledMs > kTimerStallTimeoutMs) {
+                LogVisibilityTransition(false, "timer_stalled", stalledMs);
                 return false;
             }
-        } else {
-            g_lastTimerMs = now;
-            g_stalledFrames = 0;
-            if (g_activeFrames < kMinActiveFramesToShow) {
-                ++g_activeFrames;
-            }
-        }
-
-        if (g_activeFrames < kMinActiveFramesToShow) {
-            LogVisibilityTransition(false, "warming_up");
-            return false;
         }
     }
 
@@ -186,10 +163,10 @@ static void HookedAndTouchEvent(int type, int fingerId, int x, int y) {
                 const float scale = (g_state ? g_state->uiScale : 1.0f);
                 const bool overToggle =
                     (g_state != nullptr &&
-                     fx >= g_state->toggleBtnX - 18.0f &&
-                     fx <= g_state->toggleBtnX + 120.0f * scale &&
-                     fy >= g_state->toggleBtnY - 18.0f &&
-                     fy <= g_state->toggleBtnY + 64.0f * scale);
+                     fx >= g_state->toggleBtnX - 20.0f &&
+                     fx <= g_state->toggleBtnX + 136.0f * scale &&
+                     fy >= g_state->toggleBtnY - 20.0f &&
+                     fy <= g_state->toggleBtnY + 66.0f * scale);
                 const bool swallow = (g_state && g_state->menuOpen) ||
                                      g_wantCaptureMouse.load(std::memory_order_relaxed) ||
                                      overToggle;
@@ -249,7 +226,7 @@ static bool EnsureImGuiReady(int width, int height) {
     io.LogFilename = nullptr;
     io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
-    io.FontGlobalScale = 1.65f * g_state->uiScale;
+    io.FontGlobalScale = 1.60f * g_state->uiScale;
 
     ApplyMaterialFlatTheme(g_state->uiScale);
 
@@ -261,7 +238,7 @@ static bool EnsureImGuiReady(int width, int height) {
 
     g_imguiInitialized = true;
     __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
-                        "Dear ImGui modern UI initialized (%dx%d).", width, height);
+                        "Dear ImGui obsidian UI initialized (%dx%d).", width, height);
     return true;
 }
 
