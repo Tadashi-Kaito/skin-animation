@@ -40,6 +40,7 @@ static std::atomic<bool> g_uiSprintEnabled{true};
 static std::atomic<bool> g_uiIdleEnabled{true};
 
 static char g_settingsPath[PATH_MAX] = {};
+static int g_preferredLanguage = 0;
 
 static bool InitializeSettingsPath() {
     if (!aml) return false;
@@ -72,7 +73,7 @@ static void SaveAllPreferences() {
         return;
     }
 
-    const int language = damz::ui::GetInterfaceLanguage();
+    const int language = g_preferredLanguage;
     fprintf(file, "language=%d\n", language == 1 ? 1 : 0);
     if (!g_uiState.selectedSkin.empty())
         fprintf(file, "selected_skin=%s\n", g_uiState.selectedSkin.c_str());
@@ -107,12 +108,13 @@ static void LoadPreferences() {
     }
 
     char line[160] = {};
+    char selectedSkin[96] = {};
     int language = 0;
     int value = 0;
     while (fgets(line, sizeof(line), file)) {
         if (sscanf(line, "language=%d", &language) == 1) continue;
-        if (sscanf(line, "selected_skin=%95s", line) == 1) {
-            g_uiState.selectedSkin = line;
+        if (sscanf(line, "selected_skin=%95s", selectedSkin) == 1) {
+            g_uiState.selectedSkin = selectedSkin;
             continue;
         }
         if (sscanf(line, "master_enabled=%d", &value) == 1) {
@@ -136,7 +138,8 @@ static void LoadPreferences() {
     }
     fclose(file);
 
-    damz::ui::SetInterfaceLanguage(language == 1 ? 1 : 0);
+    g_preferredLanguage = language == 1 ? 1 : 0;
+    damz::ui::SetInterfaceLanguage(g_preferredLanguage);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
         "Preferences loaded: language=%s, master=%d, walk=%d, run=%d, sprint=%d, idle=%d, auto-delete=%d.",
         language == 1 ? "Bahasa Indonesia" : "English",
@@ -157,7 +160,7 @@ static void ApplyOverlaySettings() {
 static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
     damz::ui::SkinAnimMenuCallbacks callbacks;
     callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); SaveAllPreferences(); };
-    callbacks.onLanguageChanged = [](int) { SaveAllPreferences(); };
+    callbacks.onLanguageChanged = [](int language) { g_preferredLanguage = language == 1 ? 1 : 0; SaveAllPreferences(); };
     callbacks.onSkinSelected = [](const std::string&) { SaveAllPreferences(); };
     callbacks.onSaveConfig = [] { SaveAllPreferences(); };
     return callbacks;
