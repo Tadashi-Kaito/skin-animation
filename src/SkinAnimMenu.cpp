@@ -69,7 +69,7 @@ static void DrawModules(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& c
     SectionLabel(T("ANIMATION SYSTEM", "SISTEM ANIMASI"), state.customActive ? T("ACTIVE", "AKTIF") : T("STANDBY", "SIAGA"));
     bool changed = ImGui::Checkbox(T("Enable skin animation", "Aktifkan animasi skin"), &state.masterEnabled);
     ImGui::SameLine();
-    ImGui::TextDisabled(state.customActive ? T("ACTIVE", "AKTIF") : T("WAITING", "MENUNGGU"));
+    ImGui::TextDisabled("%s", state.customActive ? T("ACTIVE", "AKTIF") : T("WAITING", "MENUNGGU"));
     if (changed) NotifySettingsChanged(callbacks);
 
     ImGui::Spacing();
@@ -121,7 +121,7 @@ static void DrawCache(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
     ImGui::TextDisabled(T("%zu found", "%zu ditemukan"), state.detectedIfpFiles.size());
     ImGui::BeginChild("##SkinAnimFileList", ImVec2(0.0f, 0.0f), true);
     if (state.detectedIfpFiles.empty()) {
-        ImGui::TextDisabled(T("No IFP files found in Animations.", "Tidak ada file IFP di folder Animations."));
+        ImGui::TextDisabled("%s", T("No IFP files found in Animations.", "Tidak ada file IFP di folder Animations."));
     } else {
         for (const std::string& file : state.detectedIfpFiles)
             ImGui::BulletText("%s", file.c_str());
