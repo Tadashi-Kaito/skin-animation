@@ -478,15 +478,19 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::SetCursorPos(ImVec2(15,38));
             ImGui::TextDisabled("%s",T("Damz Skin Animation control panel","Panel kontrol Damz Skin Animation"));
             ImGui::EndChild();
-            ImGui::SetCursorPosX(12);
+            ImGui::SetCursorPosX(10);
             const char* tabs[4]={T("Profiles","Profil"),T("Controls","Kontrol"),T("Inventory","Daftar file"),T("Preferences","Preferensi")};
-            const char* tabLabel=tabs[activePage];
-            ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.82f,.65f,1,1));
-            ImGui::TextUnformatted(tabLabel);
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::TextDisabled("   /   %s",pageTitle[activePage]);
-            ImGui::SetCursorPosX(12);
+            const float tabW=std::max(62.0f,(ImGui::GetContentRegionAvail().x-18.0f)/4.0f);
+            for(int i=0;i<4;++i) {
+                ImGui::PushID(20+i);
+                ImGui::PushStyleColor(ImGuiCol_Button,activePage==i?ImVec4(.30f,.19f,.42f,1):ImVec4(.06f,.06f,.07f,0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.20f,.15f,.27f,1));
+                if(ImGui::Button(tabs[i],ImVec2(tabW,32))) activePage=i;
+                ImGui::PopStyleColor(2);
+                ImGui::PopID();
+                if(i<3) ImGui::SameLine(0,3);
+            }
+            ImGui::SetCursorPosX(10);
             ImGui::Separator();
             ImGui::BeginChild("##ScrollablePageContent",ImVec2(0,-1),false);
             ImGui::SetCursorPosX(12);
