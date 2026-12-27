@@ -151,7 +151,18 @@ jobs:
               }"""
           b = b[:touch_start] + touch_install + b[touch_end:]
           backend.write_text(b)
-          print("Patched touch delivery, ImGui Render(), unique coordinator, and hook diagnostics.")
+          # Keep the plugin-side lifecycle flag synchronized when the shared RenderWare
+          # coordinator resets this backend (e.g. leaving and reopening GTA SA).
+          old_reset = "void ClientReset(void *) { ImGui_ImplRenderWare_Shutdown(); }"
+          new_reset = """void ClientReset(void *) {
+              ImGui_ImplRenderWare_Shutdown();
+              damz::ui::OnRenderWareBackendReset();
+          }"""
+          if b.count(old_reset) != 1:
+              raise SystemExit("RenderWare ClientReset anchor missing")
+          b = b.replace(old_reset, new_reset, 1)
+          backend.write_text(b)
+          print("Patched touch delivery, ImGui Render(), unique coordinator, lifecycle reset notification, and hook diagnostics.")
           PY
       - name: Test touch routing regression
         run: |
