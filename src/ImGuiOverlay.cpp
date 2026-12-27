@@ -18,6 +18,11 @@ constexpr int kTouchRelease = 1;
 constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
 
+// Hide quickly when CTimer stalls (map/pause/main menu) and require a few
+// consecutive live ticks before showing so transition frames never flash.
+constexpr int kMaxStalledFramesBeforeHide = 1;
+constexpr int kMinActiveFramesToShow      = 3;
+
 struct QueuedTouch {
     int action; // 0 = down, 1 = up, 2 = move
     float x;
@@ -38,13 +43,35 @@ static volatile uint8_t* g_userPause = nullptr;
 static volatile uint8_t* g_codePause = nullptr;
 static volatile uint32_t* g_timerMs = nullptr;
 static uint32_t g_lastTimerMs = 0;
+static bool g_hasTimerBaseline = false;
 static int g_stalledFrames = 0;
+static int g_activeFrames = 0;
+static bool g_lastLoggedVisible = false;
+static const char* g_lastHideReason = "init";
 
 static std::mutex g_touchMutex;
 static std::vector<QueuedTouch> g_touchQueue;
 static std::atomic<bool> g_isVisibleNow { false };
 static std::atomic<bool> g_wantCaptureMouse { false };
 static std::atomic<bool> g_capturedCurrentTouch { false };
+
+static void LogVisibilityTransition(bool visible, const char* reason) {
+    if (visible == g_lastLoggedVisible && (visible || reason == g_lastHideReason)) {
+        return;
+    }
+    g_lastLoggedVisible = visible;
+    if (!visible) {
+        g_lastHideReason = reason;
+    }
+    __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
+                        "Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u)",
+                        visible ? "VISIBLE" : "HIDDEN",
+                        reason ? reason : "ok",
+                        g_state ? g_state->activeModelIndex : -1,
+                        g_userPause ? static_cast<int>(*g_userPause) : -1,
+                        g_codePause ? static_cast<int>(*g_codePause) : -1,
+                        g_timerMs ? *g_timerMs : 0u);
+}
 
 static void ResolveGameStateSymbols() {
     if (g_gameSymbolsResolved || !aml) return;
@@ -65,28 +92,69 @@ static void ResolveGameStateSymbols() {
 
 static bool IsActivelyInGame() {
     if (!g_state || g_state->activeModelIndex < 0) {
+        g_activeFrames = 0;
+        g_stalledFrames = 0;
+        g_hasTimerBaseline = false;
+        LogVisibilityTransition(false, "no_model");
         return false;
     }
 
     ResolveGameStateSymbols();
 
     if (g_userPause && *g_userPause != 0) {
+        g_activeFrames = 0;
+        g_stalledFrames = 0;
+        if (g_timerMs) {
+            g_lastTimerMs = *g_timerMs;
+            g_hasTimerBaseline = true;
+        }
+        LogVisibilityTransition(false, "user_pause");
         return false;
     }
+
     if (g_codePause && *g_codePause != 0) {
+        g_activeFrames = 0;
+        g_stalledFrames = 0;
+        if (g_timerMs) {
+            g_lastTimerMs = *g_timerMs;
+            g_hasTimerBaseline = true;
+        }
+        LogVisibilityTransition(false, "code_pause");
         return false;
     }
+
     if (g_timerMs) {
         const uint32_t now = *g_timerMs;
+        if (!g_hasTimerBaseline) {
+            g_lastTimerMs = now;
+            g_hasTimerBaseline = true;
+            g_activeFrames = 0;
+            g_stalledFrames = 0;
+            LogVisibilityTransition(false, "timer_sync");
+            return false;
+        }
+
         if (now == g_lastTimerMs) {
-            if (++g_stalledFrames > 8) {
+            if (++g_stalledFrames > kMaxStalledFramesBeforeHide) {
+                g_activeFrames = 0;
+                LogVisibilityTransition(false, "timer_stalled");
                 return false;
             }
         } else {
             g_lastTimerMs = now;
             g_stalledFrames = 0;
+            if (g_activeFrames < kMinActiveFramesToShow) {
+                ++g_activeFrames;
+            }
+        }
+
+        if (g_activeFrames < kMinActiveFramesToShow) {
+            LogVisibilityTransition(false, "warming_up");
+            return false;
         }
     }
+
+    LogVisibilityTransition(true, "in_game");
     return true;
 }
 
