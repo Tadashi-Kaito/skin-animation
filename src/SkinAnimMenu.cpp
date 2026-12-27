@@ -132,7 +132,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             const size_t length = std::strlen(search);
             if (length + 1 < sizeof(search)) {
                 search[length] = value;
-                search[length + 1] = '\\0';
+                search[length + 1] = '\0';
             }
         };
         const auto drawKeyRow = [&](const char* keys, int rowId) {
@@ -143,7 +143,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             ImGui::PushID(rowId);
             for (int i = 0; i < count; ++i) {
                 ImGui::PushID(i);
-                char label[2] = {keys[i], '\\0'};
+                char label[2] = {keys[i], '\0'};
                 if (silta::Button(label, {
                     .variant = silta::Variant::secondary,
                     .size = silta::Size::md,
@@ -170,12 +170,12 @@ static void DrawSkinManager(SkinAnimMenuState& state,
             .variant = silta::Variant::outline, .size = silta::Size::md, .width = actionWidth
         })) {
             const size_t length = std::strlen(search);
-            if (length > 0) search[length - 1] = '\\0';
+            if (length > 0) search[length - 1] = '\0';
         }
         ImGui::SameLine(0.0f, actionGap);
         if (silta::Button(T("CLEAR", "BERSIHKAN"), {
             .variant = silta::Variant::outline, .size = silta::Size::md, .width = actionWidth
-        })) search[0] = '\\0';
+        })) search[0] = '\0';
     }
     ImGui::Spacing();
 
