@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <android/log.h>
 #include <mod/amlmod.h>
 #include <plugin-sdk/game_sa/base/Timer.h>
 #include <plugin-sdk/game_sa/engine/MobileMenu.h>
@@ -10,11 +11,14 @@
 #include "silta/context.hpp"
 #include "silta/theme.hpp"
 
+#define OVERLAY_LOG(...) __android_log_print(ANDROID_LOG_INFO, "DamzSkinAnimation", __VA_ARGS__)
+
 namespace damz::ui {
 namespace {
 static SkinAnimMenuState* g_state = nullptr;
 static SkinAnimMenuCallbacks g_callbacks {};
 static bool g_initialized = false;
+static unsigned int g_initAttempts = 0;
 static std::chrono::steady_clock::time_point g_lastDrawFrame{};
 
 static bool IsGameplayActive() {
@@ -28,7 +32,6 @@ static void DrawFrame() {
     if (!g_state) return;
     g_lastDrawFrame = std::chrono::steady_clock::now();
     if (!IsGameplayActive()) g_state->menuOpen = false;
-    // Silta shares the host ImGui context and RenderWare draw lists.
     silta::begin_frame();
     DrawSkinAnimMenu(*g_state, g_callbacks);
     silta::end_frame();
@@ -43,19 +46,20 @@ bool InitializeOverlay(SkinAnimMenuState* state,
     if (callbacks) g_callbacks = *callbacks;
     if (g_initialized && g_lastDrawFrame.time_since_epoch().count() != 0 &&
         std::chrono::steady_clock::now() - g_lastDrawFrame > std::chrono::milliseconds(1800)) {
+        OVERLAY_LOG("Overlay draw timeout; shutting down stale RenderWare backend before retry.");
         ImGui_ImplRenderWare_Shutdown();
         g_initialized = false;
         g_lastDrawFrame = {};
     }
     if (g_initialized) return true;
 
+    ++g_initAttempts;
     if (!ImGui_ImplRenderWare_Init(&DrawFrame)) {
-        g_initialized = false;
+        if (g_initAttempts <= 5 || (g_initAttempts % 120u) == 0u)
+            OVERLAY_LOG("RenderWare ImGui initialization attempt %u failed; waiting for next retry.", g_initAttempts);
         return false;
     }
 
-    // Silta shares the host ImGui context; initialize its design system once
-    // after the RenderWare backend has successfully created the context.
     silta::InitOptions options;
     options.theme = silta::Theme::dark(silta::BaseColor::zinc)
                         .with_primary(silta::Color::hex(0x8B5CF6));
@@ -68,14 +72,15 @@ bool InitializeOverlay(SkinAnimMenuState* state,
     silta::init(options);
     ApplyMaterialFlatTheme(g_state ? g_state->uiScale : 1.0f);
     g_initialized = true;
+    OVERLAY_LOG("RenderWare ImGui overlay initialized successfully on attempt %u.", g_initAttempts);
     return true;
 }
 
 void RenderOverlayFrame(int, int) {}
-
 bool HandleOverlayTouch(int, float, float) { return false; }
 
 void OnRenderWareBackendReset() {
+    OVERLAY_LOG("RenderWare backend reset callback received; overlay will retry initialization.");
     g_initialized = false;
     g_lastDrawFrame = {};
 }
