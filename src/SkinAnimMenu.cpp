@@ -154,9 +154,9 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     static std::string previousSearch;
     static int visibleLimit = 40;
 
-    DrawPageHeading(T("Choose an animation profile", "Pilih profil animasi"),
-                    T("This selects the IFP profile for a matching active skin; it does not change CJ/player model.",
-                      "Ini memilih profil IFP untuk skin aktif yang cocok; bukan untuk mengganti model CJ/karakter."));
+    DrawPageHeading(T("Choose your player skin", "Pilih skin karakter"),
+                    T("Search by ID or model name, then tap a skin to apply it to the player.",
+                      "Cari berdasarkan ID atau nama model, lalu ketuk skin untuk menerapkannya ke karakter."));
 
     static bool showSearchKeyboard = false;
     silta::Input("##SkinSearch", search, sizeof(search), {
@@ -278,11 +278,28 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     silta::Badge(countLabel, {.variant = silta::Variant::secondary});
     ImGui::Spacing();
 
-    DrawInfoCard("profile-model-note",
-        T("Animation profile, not player model", "Profil animasi, bukan model karakter"),
-        T("The game controls which ped model is active. This menu remembers the IFP profile and applies it when its matching model is active.",
-          "Game yang menentukan model karakter aktif. Menu ini menyimpan profil IFP dan menerapkannya saat model yang cocok sedang digunakan."),
-        T("IMPORTANT", "PENTING"), true);
+    char playerSkinTitle[96];
+    if (selectedEntry) {
+        std::snprintf(playerSkinTitle, sizeof(playerSkinTitle), "#%d · %s",
+                      selectedEntry->id, selectedEntry->model.c_str());
+    } else if (state.playerModelId >= 0) {
+        std::snprintf(playerSkinTitle, sizeof(playerSkinTitle), "#%d · %s",
+                      state.playerModelId,
+                      state.playerModelName.empty() ? "selected" : state.playerModelName.c_str());
+    } else {
+        std::snprintf(playerSkinTitle, sizeof(playerSkinTitle), "%s",
+                      T("No player skin selected", "Belum memilih skin karakter"));
+    }
+    const bool playerSkinApplied = state.playerModelId >= 0 &&
+        state.activeModelIndex == state.playerModelId;
+    DrawInfoCard("player-model-selection",
+        T("Player character skin", "Skin karakter pemain"),
+        playerSkinTitle,
+        playerSkinApplied ? T("CURRENTLY APPLIED", "SEDANG DIGUNAKAN")
+                          : (state.playerModelId >= 0
+                                ? T("APPLYING / WAITING", "MENUNGGU DITERAPKAN")
+                                : T("TAP A SKIN BELOW", "KETUK SKIN DI BAWAH")),
+        playerSkinApplied);
     ImGui::Spacing();
 
     if (state.detectedIfpFiles.empty()) {
@@ -309,11 +326,15 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         std::snprintf(subtitle, sizeof(subtitle), "%s",
                       T("GTA San Andreas skin model", "Model skin GTA San Andreas"));
         const bool available = HasIfpForModel(state.detectedIfpFiles, skin.model);
-        const bool selected = EqualsIgnoreCase(state.selectedSkin, skin.model);
+        const bool selected = state.playerModelId == skin.id;
         const std::string cardId = "skin-catalog-" + std::to_string(skin.id);
         if (DrawSkinCatalogCard(cardId.c_str(), title, subtitle, available, selected)) {
             state.selectedSkin = skin.model;
+            state.playerModelId = skin.id;
+            state.playerModelName = skin.model;
             if (callbacks.onSkinSelected) callbacks.onSkinSelected(skin.model);
+            if (callbacks.onPlayerModelSelected)
+                callbacks.onPlayerModelSelected(skin.id, skin.model);
         }
         ImGui::Spacing();
         ++shown;
