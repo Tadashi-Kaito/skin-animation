@@ -80,6 +80,35 @@ static void SaveLanguagePreference(int language) {
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language preference saved: %s", language == 1 ? "Bahasa Indonesia" : "English");
 }
 
+
+static void SaveSelectedSkinPreference(const std::string& skin) {
+    if (skin.empty()) return;
+    if (!g_settingsPath[0] && !InitializeSettingsPath()) return;
+    int language = 0;
+    FILE* existing = fopen(g_settingsPath, "r");
+    if (existing) {
+        char line[128] = {};
+        while (fgets(line, sizeof(line), existing)) {
+            if (sscanf(line, "language=%d", &language) == 1) break;
+        }
+        fclose(existing);
+    }
+    char temporary[PATH_MAX];
+    const int n = snprintf(temporary, sizeof(temporary), "%s.tmp", g_settingsPath);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(temporary)) return;
+    FILE* file = fopen(temporary, "w");
+    if (!file) return;
+    fprintf(file, "language=%d\nselected_skin=%s\n", language == 1 ? 1 : 0, skin.c_str());
+    const bool ok = fflush(file) == 0;
+    const int closeResult = fclose(file);
+    if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
+        unlink(temporary);
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Failed to save selected skin preference (errno=%d).", errno);
+        return;
+    }
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Selected IFP profile saved: %s", skin.c_str());
+}
+
 static void LoadLanguagePreference() {
     if (!g_settingsPath[0] && !InitializeSettingsPath()) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Settings path unavailable; using default English interface.");
@@ -92,11 +121,14 @@ static void LoadLanguagePreference() {
     }
     char line[64] = {};
     int language = 0;
+    char selectedSkin[96] = {};
     while (fgets(line, sizeof(line), file)) {
-        if (sscanf(line, "language=%d", &language) == 1) break;
+        if (sscanf(line, "language=%d", &language) == 1) continue;
+        if (sscanf(line, "selected_skin=%95s", selectedSkin) == 1) continue;
     }
     fclose(file);
     language = language == 1 ? 1 : 0;
+    if (selectedSkin[0]) g_uiState.selectedSkin = selectedSkin;
     damz::ui::SetInterfaceLanguage(language);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language loaded: %s", language == 1 ? "Bahasa Indonesia" : "English");
 }
@@ -113,6 +145,7 @@ static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
     damz::ui::SkinAnimMenuCallbacks callbacks;
     callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); };
     callbacks.onLanguageChanged = [](int language) { SaveLanguagePreference(language); };
+    callbacks.onSkinSelected = [](const std::string& skin) { SaveSelectedSkinPreference(skin); };
     return callbacks;
 }();
 static bool g_skinAnimUiInitialized = false;
@@ -1652,6 +1685,8 @@ ON_MOD_LOAD() {
     AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
+    g_uiState.detectedIfpFiles = g_skinResolver.FindAllIFPs();
+    LOGI("Skin Manager inventory: %zu IFP files discovered.", g_uiState.detectedIfpFiles.size());
 
     LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.5 (deferred auto-unload on skin switch; walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
 }
