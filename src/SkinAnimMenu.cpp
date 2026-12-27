@@ -345,18 +345,17 @@ void DrawSkinAnimMenu(SkinAnimMenuState& state, const SkinAnimMenuCallbacks& cal
             ImGui::Spacing();
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.115f, 0.17f, 0.78f));
-            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 58.0f), true,
+            if (ImGui::BeginChild("##PlayerSummary", ImVec2(0.0f, 66.0f), true,
                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
                 ImGui::TextDisabled("%s", T("CURRENT PLAYER", "KARAKTER SAAT INI"));
-                ImGui::SameLine();
-                ImGui::TextUnformatted(state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
-                ImGui::SameLine();
-                ImGui::TextDisabled("  |  ID %d  |  %u %s", state.activeModelIndex,
-                                    state.activeMappedAnims, T("mapped", "animasi"));
                 ImGui::SameLine();
                 ImGui::TextColored(state.customActive ? ImVec4(0.40f, 0.88f, 0.65f, 1.0f)
                                                        : ImVec4(0.86f, 0.70f, 0.36f, 1.0f),
                                    "%s", state.customActive ? T("ACTIVE", "AKTIF") : T("STANDBY", "SIAGA"));
+                ImGui::Text("%s", state.activeModelName.empty() ? "—" : state.activeModelName.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("ID %d   •   %u %s", state.activeModelIndex,
+                                    state.activeMappedAnims, T("mapped", "animasi"));
             }
             ImGui::EndChild();
             ImGui::PopStyleColor();
