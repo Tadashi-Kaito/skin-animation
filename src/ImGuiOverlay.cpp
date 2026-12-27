@@ -23,7 +23,8 @@ constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
 constexpr int kTouchCancel  = 4;
 
-constexpr long long kTimerStallTimeoutMs = 1800;
+// Ignore brief pause-flag flips during Android radar/touch transitions.
+constexpr long long kPauseDebounceMs = 1200;
 
 static const char* kUiLogPaths[] = {
     "/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/DamzMods/SkinAnimation/DamzSkinAnimation_UI.log",
@@ -50,10 +51,9 @@ static uintptr_t g_gameLibBase = 0;
 static volatile uint8_t* g_userPause = nullptr;
 static volatile uint8_t* g_codePause = nullptr;
 static volatile uint32_t* g_timerMs = nullptr;
-static uint32_t g_lastTimerMs = 0;
-static bool g_hasTimerBaseline = false;
-static bool g_timerEverAdvanced = false;
-static std::chrono::steady_clock::time_point g_lastTimerChangeAt {};
+static bool g_pauseStateInitialized = false;
+static bool g_pauseCandidate = false;
+static std::chrono::steady_clock::time_point g_pauseCandidateSince {};
 
 static bool g_lastLoggedVisible = false;
 static const char* g_lastHideReason = "init";
@@ -94,7 +94,7 @@ static void WriteUiLog(const char* fmt, ...) {
     }
 }
 
-static void LogVisibilityTransition(bool visible, const char* reason, long long stalledMs = 0) {
+static void LogVisibilityTransition(bool visible, const char* reason, long long pauseStableMs = 0) {
     if (visible == g_lastLoggedVisible && (visible || reason == g_lastHideReason)) {
         return;
     }
@@ -102,15 +102,15 @@ static void LogVisibilityTransition(bool visible, const char* reason, long long 
     if (!visible) {
         g_lastHideReason = reason;
     }
-    WriteUiLog("Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u, everAdv=%d, stalledMs=%lld, touchHook=%d)",
+    WriteUiLog("Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u, pauseCandidate=%d, pauseStableMs=%lld, touchHook=%d)",
                visible ? "VISIBLE" : "HIDDEN",
                reason ? reason : "ok",
                g_state ? g_state->activeModelIndex : -1,
                g_userPause ? static_cast<int>(*g_userPause) : -1,
                g_codePause ? static_cast<int>(*g_codePause) : -1,
                g_timerMs ? *g_timerMs : 0u,
-               g_timerEverAdvanced ? 1 : 0,
-               stalledMs,
+               g_pauseCandidate ? 1 : 0,
+               pauseStableMs,
                g_touchHookInstalled ? 1 : 0);
 }
 
@@ -134,40 +134,40 @@ static void ResolveGameStateSymbols() {
 }
 
 static bool IsActivelyInGame() {
-    // Showing the control must not depend on model-name resolution. The player
-    // pointer is a gameplay-session signal; modelIndex is only animation metadata.
+    // Player availability is the primary gameplay-session signal. Do not
+    // infer visibility from the game timer: some Android pause/radar paths
+    // stop or reset that counter even though EGL continues rendering.
     if (!g_state || !g_gameSessionActive.load(std::memory_order_relaxed)) {
-        g_hasTimerBaseline = false;
-        g_timerEverAdvanced = false;
+        g_pauseStateInitialized = false;
+        g_pauseCandidate = false;
         LogVisibilityTransition(false, "no_player");
         return false;
     }
 
     ResolveGameStateSymbols();
 
-    // Do not gate visibility on CTimer pause flags. On Android 2.10 these
-    // flags can transiently toggle during radar/map and touch transitions,
-    // causing the floating control to flash. The timer-stall guard below
-    // handles a genuinely paused/frozen game without reacting to one-frame flips.
+    // Hide only after a pause flag remains asserted continuously. This filters
+    // the short 0/1 transitions emitted during gameplay touch/radar changes.
+    const bool rawPaused =
+        (g_userPause && *g_userPause == 1) ||
+        (g_codePause && *g_codePause == 1);
+    const auto now = std::chrono::steady_clock::now();
 
-    if (g_timerMs) {
-        const auto nowClock = std::chrono::steady_clock::now();
-        const uint32_t nowTimer = *g_timerMs;
-        if (!g_hasTimerBaseline) {
-            g_lastTimerMs = nowTimer;
-            g_lastTimerChangeAt = nowClock;
-            g_hasTimerBaseline = true;
-        } else if (nowTimer != g_lastTimerMs) {
-            g_lastTimerMs = nowTimer;
-            g_lastTimerChangeAt = nowClock;
-            g_timerEverAdvanced = true;
-        } else if (g_timerEverAdvanced) {
-            const long long stalledMs =
-                std::chrono::duration_cast<std::chrono::milliseconds>(nowClock - g_lastTimerChangeAt).count();
-            if (stalledMs > kTimerStallTimeoutMs) {
-                LogVisibilityTransition(false, "timer_stalled", stalledMs);
-                return false;
-            }
+    if (!g_pauseStateInitialized) {
+        g_pauseStateInitialized = true;
+        g_pauseCandidate = rawPaused;
+        g_pauseCandidateSince = now;
+    } else if (rawPaused != g_pauseCandidate) {
+        g_pauseCandidate = rawPaused;
+        g_pauseCandidateSince = now;
+    }
+
+    if (g_pauseCandidate) {
+        const long long stableMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - g_pauseCandidateSince).count();
+        if (stableMs >= kPauseDebounceMs) {
+            LogVisibilityTransition(false, "stable_pause", stableMs);
+            return false;
         }
     }
 
