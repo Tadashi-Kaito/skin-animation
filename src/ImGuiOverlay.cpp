@@ -3,6 +3,9 @@
 #include <android/log.h>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <ctime>
 #include <mutex>
 #include <vector>
 #include <GLES3/gl3.h>
@@ -19,9 +22,12 @@ constexpr int kTouchRelease = 1;
 constexpr int kTouchPush    = 2;
 constexpr int kTouchMove    = 3;
 
-// Use wall-clock timeout so 30 FPS gameplay rendered on a 60 Hz EGL swap
-// never falsely hides the overlay, while map/pause/main-menu still hides quickly.
-constexpr long long kTimerStallTimeoutMs = 250;
+constexpr long long kTimerStallTimeoutMs = 350;
+
+static const char* kUiLogPaths[] = {
+    "/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/DamzMods/SkinAnimation/DamzSkinAnimation_UI.log",
+    "/storage/emulated/0/Android/data/com.rockstargames.gtasa/files/DamzMods/SkinAnimation/DamzSkinAnimation_UI.log",
+};
 
 struct QueuedTouch {
     int action; // 0 = down, 1 = up, 2 = move
@@ -37,8 +43,9 @@ static bool g_imguiInitialized = false;
 static bool g_touchHookInstalled = false;
 static void* g_originalTouchEvent = nullptr;
 
-// Menu/in-game detection symbols (zero hardcoded offsets)
+// Menu/in-game detection symbols (resolved with aml->GetLib matching main.cpp)
 static bool g_gameSymbolsResolved = false;
+static uintptr_t g_gameLibBase = 0;
 static volatile uint8_t* g_userPause = nullptr;
 static volatile uint8_t* g_codePause = nullptr;
 static volatile uint32_t* g_timerMs = nullptr;
@@ -46,14 +53,44 @@ static uint32_t g_lastTimerMs = 0;
 static bool g_hasTimerBaseline = false;
 static bool g_timerEverAdvanced = false;
 static std::chrono::steady_clock::time_point g_lastTimerChangeAt {};
+
 static bool g_lastLoggedVisible = false;
 static const char* g_lastHideReason = "init";
+static int g_uiLogLines = 0;
 
 static std::mutex g_touchMutex;
 static std::vector<QueuedTouch> g_touchQueue;
 static std::atomic<bool> g_isVisibleNow { false };
 static std::atomic<bool> g_wantCaptureMouse { false };
 static std::atomic<bool> g_capturedCurrentTouch { false };
+
+static void WriteUiLog(const char* fmt, ...) {
+    char msg[512];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+
+    __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG, "%s", msg);
+
+    if (g_uiLogLines >= 200) return;
+    ++g_uiLogLines;
+
+    std::time_t now = std::time(nullptr);
+    std::tm tmBuf {};
+    localtime_r(&now, &tmBuf);
+    char ts[32];
+    std::strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmBuf);
+
+    for (const char* path : kUiLogPaths) {
+        FILE* f = std::fopen(path, "a");
+        if (f) {
+            std::fprintf(f, "[%s] %s\n", ts, msg);
+            std::fclose(f);
+            break;
+        }
+    }
+}
 
 static void LogVisibilityTransition(bool visible, const char* reason, long long stalledMs = 0) {
     if (visible == g_lastLoggedVisible && (visible || reason == g_lastHideReason)) {
@@ -63,32 +100,35 @@ static void LogVisibilityTransition(bool visible, const char* reason, long long 
     if (!visible) {
         g_lastHideReason = reason;
     }
-    __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
-                        "Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u, stalledMs=%lld)",
-                        visible ? "VISIBLE" : "HIDDEN",
-                        reason ? reason : "ok",
-                        g_state ? g_state->activeModelIndex : -1,
-                        g_userPause ? static_cast<int>(*g_userPause) : -1,
-                        g_codePause ? static_cast<int>(*g_codePause) : -1,
-                        g_timerMs ? *g_timerMs : 0u,
-                        stalledMs);
+    WriteUiLog("Overlay -> %s (reason=%s, model=%d, userPause=%d, codePause=%d, timer=%u, everAdv=%d, stalledMs=%lld, touchHook=%d)",
+               visible ? "VISIBLE" : "HIDDEN",
+               reason ? reason : "ok",
+               g_state ? g_state->activeModelIndex : -1,
+               g_userPause ? static_cast<int>(*g_userPause) : -1,
+               g_codePause ? static_cast<int>(*g_codePause) : -1,
+               g_timerMs ? *g_timerMs : 0u,
+               g_timerEverAdvanced ? 1 : 0,
+               stalledMs,
+               g_touchHookInstalled ? 1 : 0);
 }
 
 static void ResolveGameStateSymbols() {
     if (g_gameSymbolsResolved || !aml) return;
-    void* gameLib = aml->GetLibHandle("libGTASA.so");
-    if (!gameLib) return;
+    if (!g_gameLibBase) {
+        g_gameLibBase = aml->GetLib("libGTASA.so");
+    }
+    if (!g_gameLibBase) return;
 
-    g_userPause = reinterpret_cast<volatile uint8_t*>(aml->GetSym(gameLib, "_ZN6CTimer11m_UserPauseE"));
-    g_codePause = reinterpret_cast<volatile uint8_t*>(aml->GetSym(gameLib, "_ZN6CTimer11m_CodePauseE"));
-    g_timerMs = reinterpret_cast<volatile uint32_t*>(aml->GetSym(gameLib, "_ZN6CTimer22m_snTimeInMillisecondsE"));
+    g_userPause = reinterpret_cast<volatile uint8_t*>(aml->GetSym(g_gameLibBase, "_ZN6CTimer11m_UserPauseE"));
+    g_codePause = reinterpret_cast<volatile uint8_t*>(aml->GetSym(g_gameLibBase, "_ZN6CTimer11m_CodePauseE"));
+    g_timerMs = reinterpret_cast<volatile uint32_t*>(aml->GetSym(g_gameLibBase, "_ZN6CTimer22m_snTimeInMillisecondsE"));
     g_gameSymbolsResolved = true;
 
-    __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
-                        "Menu-guard symbols: userPause=%p codePause=%p timerMs=%p",
-                        const_cast<const uint8_t*>(g_userPause),
-                        const_cast<const uint8_t*>(g_codePause),
-                        const_cast<const uint32_t*>(g_timerMs));
+    WriteUiLog("Menu-guard symbols: gameBase=0x%lx userPause=%p codePause=%p timerMs=%p",
+               static_cast<unsigned long>(g_gameLibBase),
+               const_cast<const uint8_t*>(g_userPause),
+               const_cast<const uint8_t*>(g_codePause),
+               const_cast<const uint32_t*>(g_timerMs));
 }
 
 static bool IsActivelyInGame() {
@@ -100,12 +140,13 @@ static bool IsActivelyInGame() {
 
     ResolveGameStateSymbols();
 
-    if (g_userPause && *g_userPause != 0) {
+    // Use strict == 1 to avoid false positives if adjacent bytes are non-zero.
+    if (g_userPause && *g_userPause == 1) {
         LogVisibilityTransition(false, "user_pause");
         return false;
     }
 
-    if (g_codePause && *g_codePause != 0) {
+    if (g_codePause && *g_codePause == 1) {
         LogVisibilityTransition(false, "code_pause");
         return false;
     }
@@ -194,13 +235,14 @@ static void HookedAndTouchEvent(int type, int fingerId, int x, int y) {
 static void TryInstallTouchHook() {
     if (g_touchHookInstalled || !aml) return;
 
-    void* gameLib = aml->GetLibHandle("libGTASA.so");
-    if (!gameLib) return;
+    if (!g_gameLibBase) {
+        g_gameLibBase = aml->GetLib("libGTASA.so");
+    }
+    if (!g_gameLibBase) return;
 
-    const uintptr_t touchAddr = aml->GetSym(gameLib, "_Z14AND_TouchEventiiii");
+    const uintptr_t touchAddr = aml->GetSym(g_gameLibBase, "_Z14AND_TouchEventiiii");
     if (!touchAddr) {
-        __android_log_print(ANDROID_LOG_WARN, OVERLAY_TAG,
-                            "Touch hook skipped: _Z14AND_TouchEventiiii symbol not found.");
+        WriteUiLog("Touch hook skipped: _Z14AND_TouchEventiiii not found.");
         return;
     }
 
@@ -208,9 +250,11 @@ static void TryInstallTouchHook() {
                   reinterpret_cast<void*>(&HookedAndTouchEvent),
                   &g_originalTouchEvent)) {
         g_touchHookInstalled = true;
-        __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
-                            "Touch hook installed on AND_TouchEvent at 0x%lx.",
-                            static_cast<unsigned long>(touchAddr));
+        WriteUiLog("Touch hook installed on AND_TouchEvent at 0x%lx.",
+                   static_cast<unsigned long>(touchAddr));
+    } else {
+        WriteUiLog("Touch hook FAILED on AND_TouchEvent at 0x%lx.",
+                   static_cast<unsigned long>(touchAddr));
     }
 }
 
@@ -231,14 +275,13 @@ static bool EnsureImGuiReady(int width, int height) {
     ApplyMaterialFlatTheme(g_state->uiScale);
 
     if (!ImGui_ImplOpenGL3_Init("#version 300 es")) {
-        __android_log_print(ANDROID_LOG_ERROR, OVERLAY_TAG, "ImGui_ImplOpenGL3_Init failed.");
+        WriteUiLog("ERROR: ImGui_ImplOpenGL3_Init failed.");
         ImGui::DestroyContext();
         return false;
     }
 
     g_imguiInitialized = true;
-    __android_log_print(ANDROID_LOG_INFO, OVERLAY_TAG,
-                        "Dear ImGui obsidian UI initialized (%dx%d).", width, height);
+    WriteUiLog("Dear ImGui initialized (%dx%d).", width, height);
     return true;
 }
 
@@ -269,6 +312,7 @@ void InitializeOverlay(SkinAnimMenuState* state, const SkinAnimMenuCallbacks* ca
     if (callbacks) {
         g_callbacks = *callbacks;
     }
+    WriteUiLog("InitializeOverlay called.");
     ResolveGameStateSymbols();
     TryInstallTouchHook();
 }
