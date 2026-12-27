@@ -1018,17 +1018,22 @@ static void TryLoadPrivateIFP(
         return;
     }
 
-    // The original IFP under Animations/ is the persistent source of truth.
-    // Once the isolated, verified copy is in memory, the temporary Prepared/
-    // file can be removed; the payload remains alive for the RenderWare stream.
-    if (unlink(preparedPath.c_str()) == 0) {
+    // The original IFP under Animations/ is always preserved. The optional
+    // cleanup setting only controls the verified temporary copy in Prepared/.
+    if (g_uiState.autoDeletePreparedAfterLoad) {
+        if (unlink(preparedPath.c_str()) == 0) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Auto-cleanup: removed temporary prepared IFP %s after reading %zu bytes; original animation file was preserved.",
+                preparedPath.c_str(), payload.size());
+        } else if (errno != ENOENT) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Auto-cleanup could not remove temporary prepared IFP %s (errno=%d); original animation file was preserved.",
+                preparedPath.c_str(), errno);
+        }
+    } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
-            "Auto-cleanup: removed temporary prepared IFP %s after reading %zu bytes; original animation file was preserved.",
-            preparedPath.c_str(), payload.size());
-    } else if (errno != ENOENT) {
-        WritePluginLog(ANDROID_LOG_WARN, "WARN",
-            "Auto-cleanup could not remove temporary prepared IFP %s (errno=%d); original animation file was preserved.",
-            preparedPath.c_str(), errno);
+            "Auto-cleanup disabled; keeping verified prepared IFP %s. Original animation file was preserved.",
+            preparedPath.c_str());
     }
 
     RwMemory memInfo {};
