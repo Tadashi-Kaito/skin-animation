@@ -188,7 +188,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                             const SkinAnimMenuCallbacks& callbacks) {
     static char search[96] = {};
     static std::string previousSearch;
-    static int visibleLimit = 40;
+    static int visibleLimit = 12;
 
     DrawPageHeading(T("Choose your player skin", "Pilih skin karakter"),
                     T("Search by ID or model name, then tap a skin to apply it to the player.",
@@ -269,10 +269,23 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     ImGui::Spacing();
 
     const auto& catalog = GetSkinCatalog();
-    int availableCount = 0;
-    for (const auto& skin : catalog) {
-        if (HasIfpForModel(state.detectedIfpFiles, skin.model)) ++availableCount;
+
+    // Build the IFP availability map only when the detected-file inventory
+    // changes. Previously every UI frame rescanned every file for all 311 skins.
+    static std::vector<std::string> availabilityFiles;
+    static std::vector<bool> availabilityBySkin;
+    static int availableCountCache = -1;
+    if (availabilityFiles != state.detectedIfpFiles ||
+        availabilityBySkin.size() != catalog.size()) {
+        availabilityFiles = state.detectedIfpFiles;
+        availabilityBySkin.assign(catalog.size(), false);
+        availableCountCache = 0;
+        for (size_t i = 0; i < catalog.size(); ++i) {
+            availabilityBySkin[i] = HasIfpForModel(availabilityFiles, catalog[i].model);
+            if (availabilityBySkin[i]) ++availableCountCache;
+        }
     }
+    const int availableCount = availableCountCache;
 
     const bool hasSearch = search[0] != '\0';
 
@@ -356,7 +369,8 @@ static void DrawSkinManager(SkinAnimMenuState& state,
 
     int matchCount = 0;
     int shown = 0;
-    for (const auto& skin : catalog) {
+    for (size_t skinIndex = 0; skinIndex < catalog.size(); ++skinIndex) {
+        const auto& skin = catalog[skinIndex];
         const std::string idText = std::to_string(skin.id);
         if (!ContainsIgnoreCase(skin.model, search) &&
             !ContainsIgnoreCase(idText, search)) continue;
@@ -368,7 +382,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         char subtitle[96];
         std::snprintf(subtitle, sizeof(subtitle), "%s",
                       T("GTA San Andreas skin model", "Model skin GTA San Andreas"));
-        const bool available = HasIfpForModel(state.detectedIfpFiles, skin.model);
+        const bool available = availabilityBySkin[skinIndex];
         const bool selected = state.playerModelId == skin.id;
         const std::string cardId = "skin-catalog-" + std::to_string(skin.id);
         if (DrawSkinCatalogCard(cardId.c_str(), title, subtitle, available, selected)) {
@@ -396,7 +410,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         silta::Badge(resultLabel, {.variant = silta::Variant::secondary});
         if (matchCount > shown) {
             ImGui::Spacing();
-            if (silta::Button(T("Show 40 more skins", "Tampilkan 40 skin lagi"), {
+            if (silta::Button(T("Show 12 more skins", "Tampilkan 12 skin lagi"), {
                 .variant = silta::Variant::outline,
                 .size = silta::Size::lg,
                 .width = silta::fill
@@ -413,7 +427,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         if (standardModel || IsInsideStandardSkinPackage(file, catalog)) continue;
         if (!ContainsIgnoreCase(stem, search) && !ContainsIgnoreCase(file, search)) continue;
         ++customCount;
-        if (customShown >= 40) continue;
+        if (customShown >= 8) continue;
 
         ImGui::Spacing();
         const std::string cardId = "custom-ifp-" + std::to_string(customShown) + "-" + stem;
