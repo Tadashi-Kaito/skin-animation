@@ -1,5 +1,6 @@
 #include <mod/amlmod.h>
 #include <android/log.h>
+#include <algorithm>
 #include <fcntl.h>
 #include <errno.h>
 #include <limits.h>
