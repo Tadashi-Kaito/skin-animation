@@ -188,7 +188,9 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                             const SkinAnimMenuCallbacks& callbacks) {
     static char search[96] = {};
     static std::string previousSearch;
-    static int visibleLimit = 12;
+    static int visibleLimit = 8;
+    static bool filterInitialized = false;
+    static std::vector<size_t> matchingSkinIndices;
 
     DrawPageHeading(T("Choose your player skin", "Pilih skin karakter"),
                     T("Search by ID or model name, then tap a skin to apply it to the player.",
@@ -262,18 +264,28 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         })) search[0] = '\0';
     }
 
-    if (previousSearch != search) {
+    const auto& catalog = GetSkinCatalog();
+    if (!filterInitialized || previousSearch != search) {
         previousSearch = search;
-        visibleLimit = 40;
+        visibleLimit = 8;
+        matchingSkinIndices.clear();
+        matchingSkinIndices.reserve(catalog.size());
+        for (size_t i = 0; i < catalog.size(); ++i) {
+            const std::string idText = std::to_string(catalog[i].id);
+            if (ContainsIgnoreCase(catalog[i].model, search) ||
+                ContainsIgnoreCase(idText, search)) {
+                matchingSkinIndices.push_back(i);
+            }
+        }
+        filterInitialized = true;
     }
     ImGui::Spacing();
-
-    const auto& catalog = GetSkinCatalog();
 
     // Build the IFP availability map only when the detected-file inventory
     // changes. Previously every UI frame rescanned every file for all 311 skins.
     static std::vector<std::string> availabilityFiles;
     static std::vector<bool> availabilityBySkin;
+    static std::vector<std::string> customProfileFiles;
     static int availableCountCache = -1;
     if (availabilityFiles != state.detectedIfpFiles ||
         availabilityBySkin.size() != catalog.size()) {
@@ -283,6 +295,19 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         for (size_t i = 0; i < catalog.size(); ++i) {
             availabilityBySkin[i] = HasIfpForModel(availabilityFiles, catalog[i].model);
             if (availabilityBySkin[i]) ++availableCountCache;
+        }
+
+        // Custom IFPs need not be compared against all 311 catalogue entries
+        // on every frame. Rebuild this small list only when the file inventory changes.
+        customProfileFiles.clear();
+        for (const std::string& file : availabilityFiles) {
+            const std::string stem = SkinStem(file);
+            const bool standardModel = std::any_of(catalog.begin(), catalog.end(),
+                [&](const SkinCatalogEntry& skin) {
+                    return EqualsIgnoreCase(skin.model, stem);
+                });
+            if (!standardModel && !IsInsideStandardSkinPackage(file, catalog))
+                customProfileFiles.push_back(file);
         }
     }
     const int availableCount = availableCountCache;
@@ -367,15 +392,13 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         ImGui::Spacing();
     }
 
-    int matchCount = 0;
+    const int matchCount = static_cast<int>(matchingSkinIndices.size());
     int shown = 0;
-    for (size_t skinIndex = 0; skinIndex < catalog.size(); ++skinIndex) {
+    for (size_t matchPos = 0;
+         matchPos < matchingSkinIndices.size() && shown < visibleLimit;
+         ++matchPos) {
+        const size_t skinIndex = matchingSkinIndices[matchPos];
         const auto& skin = catalog[skinIndex];
-        const std::string idText = std::to_string(skin.id);
-        if (!ContainsIgnoreCase(skin.model, search) &&
-            !ContainsIgnoreCase(idText, search)) continue;
-        ++matchCount;
-        if (shown >= visibleLimit) continue;
 
         char title[96];
         std::snprintf(title, sizeof(title), "#%d  ·  %s", skin.id, skin.model.c_str());
@@ -410,24 +433,21 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         silta::Badge(resultLabel, {.variant = silta::Variant::secondary});
         if (matchCount > shown) {
             ImGui::Spacing();
-            if (silta::Button(T("Show 12 more skins", "Tampilkan 12 skin lagi"), {
+            if (silta::Button(T("Show 8 more skins", "Tampilkan 8 skin lagi"), {
                 .variant = silta::Variant::outline,
                 .size = silta::Size::lg,
                 .width = silta::fill
-            })) visibleLimit += 12;
+            })) visibleLimit += 8;
         }
     }
 
     int customCount = 0;
     int customShown = 0;
-    for (const std::string& file : state.detectedIfpFiles) {
+    for (const std::string& file : customProfileFiles) {
         const std::string stem = SkinStem(file);
-        const bool standardModel = std::any_of(catalog.begin(), catalog.end(),
-            [&](const SkinCatalogEntry& skin) { return EqualsIgnoreCase(skin.model, stem); });
-        if (standardModel || IsInsideStandardSkinPackage(file, catalog)) continue;
         if (!ContainsIgnoreCase(stem, search) && !ContainsIgnoreCase(file, search)) continue;
         ++customCount;
-        if (customShown >= 8) continue;
+        if (customShown >= 4) continue;
 
         ImGui::Spacing();
         const std::string cardId = "custom-ifp-" + std::to_string(customShown) + "-" + stem;
