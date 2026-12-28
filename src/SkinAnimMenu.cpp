@@ -69,9 +69,9 @@ static bool PathHasDirectoryNamed(const std::string& path, const std::string& mo
     if (fileStart == std::string::npos) return false;
     size_t start = 0;
     while (start < fileStart) {
-        while (start < fileStart && (path[start] == '/' || path[start] == '\\\\')) ++start;
+        while (start < fileStart && (path[start] == '/' || path[start] == '\\')) ++start;
         size_t end = start;
-        while (end < fileStart && path[end] != '/' && path[end] != '\\\\') ++end;
+        while (end < fileStart && path[end] != '/' && path[end] != '\\') ++end;
         if (end > start && EqualsIgnoreCase(path.substr(start, end - start), model))
             return true;
         start = end + 1;
@@ -93,9 +93,9 @@ static bool IsInsideStandardSkinPackage(
     if (fileStart == std::string::npos) return false;
     size_t start = 0;
     while (start < fileStart) {
-        while (start < fileStart && (path[start] == '/' || path[start] == '\\\\')) ++start;
+        while (start < fileStart && (path[start] == '/' || path[start] == '\\')) ++start;
         size_t end = start;
-        while (end < fileStart && path[end] != '/' && path[end] != '\\\\') ++end;
+        while (end < fileStart && path[end] != '/' && path[end] != '\\') ++end;
         if (end > start) {
             const std::string component = path.substr(start, end - start);
             for (const auto& skin : catalog) {
@@ -348,8 +348,8 @@ static void DrawSkinManager(SkinAnimMenuState& state,
     if (!hasSearch && state.detectedIfpFiles.empty()) {
         DrawInfoCard("empty-profiles",
             T("No IFP profiles detected", "Belum ada profil IFP"),
-            T("Place original .ifp files in the Animations folder. All catalogue skins remain searchable.",
-              "Letakkan file .ifp asli di folder Animations. Semua skin di katalog tetap bisa dicari."),
+            T("Place loose .ifp files in Animations or group them under Animations/<SKIN>/. All catalogue skins remain searchable.",
+              "Letakkan file .ifp langsung di Animations atau kelompokkan di Animations/<SKIN>/. Semua skin di katalog tetap bisa dicari."),
             T("WAITING FOR FILES", "MENUNGGU FILE"), false);
         ImGui::Spacing();
     }
