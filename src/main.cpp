@@ -1715,11 +1715,12 @@ static void HookedGameProcess() {
         return;
     }
 
-    // If RenderWare init/drawing events were missed during an Android resume,
-    // retry overlay setup from the live game loop after the player is available.
-    // The retry is throttled and only runs while the overlay is not initialized.
+    // Android resume can leave the RenderWare client registered but no longer
+    // drawing. Probe from the live game loop even when the cached initialized
+    // flag is true; InitializeOverlay() owns the 1.8s stale-draw timeout and
+    // performs a safe backend reset/re-init when the render callback is gone.
     static unsigned int overlayRetryFrames = 0;
-    if (!g_skinAnimUiInitialized && ++overlayRetryFrames >= 120u) {
+    if (++overlayRetryFrames >= 120u) {
         overlayRetryFrames = 0;
         EnsureSkinAnimationUI();
     }
