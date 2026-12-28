@@ -64,9 +64,45 @@ static bool EqualsIgnoreCase(const std::string& left, const std::string& right) 
     return true;
 }
 
+static bool PathHasDirectoryNamed(const std::string& path, const std::string& model) {
+    const size_t fileStart = path.find_last_of("/\\");
+    if (fileStart == std::string::npos) return false;
+    size_t start = 0;
+    while (start < fileStart) {
+        while (start < fileStart && (path[start] == '/' || path[start] == '\\\\')) ++start;
+        size_t end = start;
+        while (end < fileStart && path[end] != '/' && path[end] != '\\\\') ++end;
+        if (end > start && EqualsIgnoreCase(path.substr(start, end - start), model))
+            return true;
+        start = end + 1;
+    }
+    return false;
+}
+
 static bool HasIfpForModel(const std::vector<std::string>& files, const std::string& model) {
     for (const std::string& file : files) {
-        if (EqualsIgnoreCase(SkinStem(file), model)) return true;
+        if (EqualsIgnoreCase(SkinStem(file), model) ||
+            PathHasDirectoryNamed(file, model)) return true;
+    }
+    return false;
+}
+
+static bool IsInsideStandardSkinPackage(
+    const std::string& path, const std::vector<SkinCatalogEntry>& catalog) {
+    const size_t fileStart = path.find_last_of("/\\");
+    if (fileStart == std::string::npos) return false;
+    size_t start = 0;
+    while (start < fileStart) {
+        while (start < fileStart && (path[start] == '/' || path[start] == '\\\\')) ++start;
+        size_t end = start;
+        while (end < fileStart && path[end] != '/' && path[end] != '\\\\') ++end;
+        if (end > start) {
+            const std::string component = path.substr(start, end - start);
+            for (const auto& skin : catalog) {
+                if (EqualsIgnoreCase(component, skin.model)) return true;
+            }
+        }
+        start = end + 1;
     }
     return false;
 }
@@ -374,7 +410,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
         const std::string stem = SkinStem(file);
         const bool standardModel = std::any_of(catalog.begin(), catalog.end(),
             [&](const SkinCatalogEntry& skin) { return EqualsIgnoreCase(skin.model, stem); });
-        if (standardModel) continue;
+        if (standardModel || IsInsideStandardSkinPackage(file, catalog)) continue;
         if (!ContainsIgnoreCase(stem, search) && !ContainsIgnoreCase(file, search)) continue;
         ++customCount;
         if (customShown >= 40) continue;

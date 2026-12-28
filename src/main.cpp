@@ -323,12 +323,15 @@ static uintptr_t g_cachedRwEnd = 0;
 // for each loaded private block, keyed by block name.
 using HierarchyMap = std::unordered_map<const void*, void*>;
 static std::unordered_map<std::string, HierarchyMap> g_blockHierarchyMaps;
-// Active maps point into per-block caches instead of copying their entries.
+static std::unordered_map<std::string, std::vector<std::string>> g_modelPrivateBlocks;
+static HierarchyMap g_activePackageHierarchyMap;
+// Active package maps point to hierarchies held by all private IFP blocks for one model.
 static const HierarchyMap* g_activeHierarchyMap = nullptr;
 // Safe locomotion map for walk-style groups (e.g. group=56 woman/busywoman).
 // Keyed by GTA SA global AnimationId: 0=walk, 1=run, 2=sprint, 3=idle, 5=walk_start.
 using LocomotionMap = std::unordered_map<int, void*>;
 static std::unordered_map<std::string, LocomotionMap> g_blockLocomotionMaps;
+static LocomotionMap g_activePackageLocomotionMap;
 static const LocomotionMap* g_activeLocomotionMap = nullptr;
 static unsigned int g_loggedReplacedCount = 0;
 static unsigned int g_loggedGroupBlendCount = 0;
@@ -521,20 +524,75 @@ static bool SafeReadMemory(void* destination, const void* source, size_t size) {
     return true;
 }
 
-static std::string MakePrivateBlockName(const std::string& modelName) {
+static std::string MakePrivateBlockName(const std::string& modelName, const std::string& sourcePath) {
     uint32_t hash = 2166136261u;
-    std::string prefix;
-    for (unsigned char ch : modelName) {
-        const unsigned char upper = (ch >= 'a' && ch <= 'z') ? static_cast<unsigned char>(ch - 'a' + 'A') : ch;
+    const std::string seed = modelName + "|" + sourcePath;
+    for (unsigned char ch : seed) {
+        const unsigned char upper = (ch >= 'a' && ch <= 'z')
+            ? static_cast<unsigned char>(ch - 'a' + 'A') : ch;
         hash ^= upper;
         hash *= 16777619u;
-        if (prefix.size() < 8 && ((upper >= 'A' && upper <= 'Z') || (upper >= '0' && upper <= '9') || upper == '_'))
+    }
+    std::string prefix;
+    for (unsigned char ch : modelName) {
+        const unsigned char upper = (ch >= 'a' && ch <= 'z')
+            ? static_cast<unsigned char>(ch - 'a' + 'A') : ch;
+        if (prefix.size() < 6 &&
+            ((upper >= 'A' && upper <= 'Z') || (upper >= '0' && upper <= '9') || upper == '_'))
             prefix.push_back(static_cast<char>(upper));
     }
     if (prefix.empty()) prefix = "SKIN";
-    char suffix[5] = {};
-    snprintf(suffix, sizeof(suffix), "%04X", static_cast<unsigned int>(hash & 0xFFFFu));
+    char suffix[9] = {};
+    snprintf(suffix, sizeof(suffix), "%08X", static_cast<unsigned int>(hash));
+    // D + at most 6 model characters + 8 hash digits = 15 bytes.
     return std::string("D") + prefix + suffix;
+}
+
+static std::string NormalizeModelKey(const std::string& modelName) {
+    std::string key = modelName;
+    for (char& ch : key) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c >= 'a' && c <= 'z') ch = static_cast<char>(c - 'a' + 'A');
+    }
+    return key;
+}
+
+static void RegisterModelPrivateBlock(const std::string& modelName,
+                                      const std::string& blockName) {
+    auto& blocks = g_modelPrivateBlocks[NormalizeModelKey(modelName)];
+    if (std::find(blocks.begin(), blocks.end(), blockName) == blocks.end())
+        blocks.push_back(blockName);
+}
+
+static void ActivateModelPrivatePackage(const std::string& modelName) {
+    g_activePackageHierarchyMap.clear();
+    g_activePackageLocomotionMap.clear();
+
+    const auto package = g_modelPrivateBlocks.find(NormalizeModelKey(modelName));
+    if (package != g_modelPrivateBlocks.end()) {
+        for (const std::string& blockName : package->second) {
+            const auto hierarchy = g_blockHierarchyMaps.find(blockName);
+            if (hierarchy != g_blockHierarchyMaps.end()) {
+                for (const auto& item : hierarchy->second)
+                    g_activePackageHierarchyMap.emplace(item.first, item.second);
+            }
+            const auto locomotion = g_blockLocomotionMaps.find(blockName);
+            if (locomotion != g_blockLocomotionMaps.end()) {
+                for (const auto& item : locomotion->second)
+                    g_activePackageLocomotionMap.emplace(item.first, item.second);
+            }
+        }
+    }
+
+    g_activeHierarchyMap = g_activePackageHierarchyMap.empty()
+        ? nullptr : &g_activePackageHierarchyMap;
+    g_activeLocomotionMap = g_activePackageLocomotionMap.empty()
+        ? nullptr : &g_activePackageLocomotionMap;
+
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Skin package activated: model=%s, privateBlocks=%zu, mappedAnims=%zu, locomotionEntries=%zu.",
+        modelName.c_str(), package == g_modelPrivateBlocks.end() ? 0u : package->second.size(),
+        g_activePackageHierarchyMap.size(), g_activePackageLocomotionMap.size());
 }
 
 static size_t BuildAndActivateHierarchyMap(
@@ -588,8 +646,6 @@ static size_t BuildAndActivateHierarchyMap(
             locoMap.count(5) ? locoMap[5] : nullptr);
     }
 
-    g_activeHierarchyMap = &blockMap;
-    g_activeLocomotionMap = &locoMap;
     g_loggedReplacedCount = 0;
     g_loggedGroupBlendCount = 0;
     g_loggedGroupAddCount = 0;
@@ -859,6 +915,8 @@ static void DeactivateActiveCustomBlock(const char* reason, const char* nextMode
     g_activeCustomBlockIndex = -1;
     g_activeCustomBlockName.clear();
     g_activeCustomModel.clear();
+    g_activePackageHierarchyMap.clear();
+    g_activePackageLocomotionMap.clear();
     g_activeHierarchyMap = nullptr;
     g_activeLocomotionMap = nullptr;
 
@@ -995,8 +1053,9 @@ static void TryLoadPrivateIFP(
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader aborted: invalid/colliding block name '%s'.", blockName.c_str());
         return;
     }
-    if (g_activeCustomBlock && !g_activeCustomBlockName.empty() && g_activeCustomBlockName != blockName) {
-        DeactivateActiveCustomBlock("loading a different private IFP", modelName.c_str());
+    if (g_activeCustomBlock && !g_activeCustomModel.empty() &&
+        NormalizeModelKey(g_activeCustomModel) != NormalizeModelKey(modelName)) {
+        DeactivateActiveCustomBlock("loading a different skin package", modelName.c_str());
     }
     if (IsPrivateBlockLoaded(blockName)) {
         CancelPendingUnload(blockName);
@@ -1007,6 +1066,8 @@ static void TryLoadPrivateIFP(
         g_activeCustomBlockName = blockName;
         g_activeCustomModel = modelName;
         const size_t mappedCount = BuildAndActivateHierarchyMap(blockName, existingBlk, animations);
+        RegisterModelPrivateBlock(modelName, blockName);
+        ActivateModelPrivatePackage(modelName);
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
             "Safe loader: reactivated cached private block %s (index=%d, mappedAnims=%zu) for %s.",
             blockName.c_str(), existingIdx, mappedCount, modelName.c_str());
@@ -1131,11 +1192,13 @@ static void TryLoadPrivateIFP(
     g_addAnimBlockRef(loadedIndex);
     g_unloadedPrivateBlocks.erase(blockName);
     g_loadedPrivateBlocks.push_back(blockName);
+    RegisterModelPrivateBlock(modelName, blockName);
     g_activeCustomBlock = loadedBlock;
     g_activeCustomBlockIndex = loadedIndex;
     g_activeCustomBlockName = blockName;
     g_activeCustomModel = modelName;
     const size_t mappedCount = BuildAndActivateHierarchyMap(blockName, loadedBlock, animations);
+    ActivateModelPrivatePackage(modelName);
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
         "Safe loader SUCCESS: model=%s, block=%s, index=%d, blockPtr=%p, mappedAnims=%zu (after: blocks=%d/%d, anims=%d/%d).",
         modelName.c_str(), blockName.c_str(), loadedIndex, loadedBlock, mappedCount,
@@ -1183,7 +1246,7 @@ static bool PrepareIsolatedIFPCopy(const std::string& modelName, const std::stri
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP preparation skipped: cannot create %s.", directory.c_str());
         return false;
     }
-    const std::string blockName = MakePrivateBlockName(modelName);
+    const std::string blockName = MakePrivateBlockName(modelName, sourcePath);
     const std::string outputPath = directory + "/" + blockName + ".ifp";
     std::string error;
     if (!RewriteANP23BlockName(sourcePath, outputPath, blockName, &error)) {
@@ -1412,14 +1475,30 @@ static void ObservePlayerModel(void* player) {
     g_loggedModelReadFailure = false;
     WritePluginLog(ANDROID_LOG_INFO, "INFO", "Player model detected: index=%d, model=%s.", modelIndex, modelName);
 
-    const std::string ifpPath = g_skinResolver.ResolveIFP(g_lastObservedModelName);
-    if (ifpPath.empty()) {
+    std::vector<std::string> packageIfps =
+        g_skinResolver.FindMatchingIFPs(g_lastObservedModelName);
+    if (packageIfps.empty()) {
         // Previous custom redirects were detached before model-name lookup.
-        // A model without a matching IFP therefore remains fully vanilla.
-        WritePluginLog(ANDROID_LOG_INFO, "INFO", "No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
+        // A model without a matching loose IFP or skin package remains vanilla.
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "No matching loose IFP or skin package found for %s; original game animations remain unchanged.",
+            modelName);
     } else {
-        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Matching animation file found for %s: %s; starting read-only IFP preflight.", modelName, ifpPath.c_str());
-        InspectMatchedIFP(g_lastObservedModelName, ifpPath);
+        constexpr size_t kMaxIFPsPerSkinPackage = 16;
+        if (packageIfps.size() > kMaxIFPsPerSkinPackage) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Skin package %s contains %zu IFPs; processing only the first %zu to bound memory use.",
+                modelName, packageIfps.size(), kMaxIFPsPerSkinPackage);
+            packageIfps.resize(kMaxIFPsPerSkinPackage);
+        }
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Skin animation package found for %s: %zu IFP file(s); each file will use its own private block and the maps will be merged only for this skin.",
+            modelName, packageIfps.size());
+        for (const std::string& path : packageIfps) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Skin package file [%s]: %s.", modelName, path.c_str());
+            InspectMatchedIFP(g_lastObservedModelName, path);
+        }
     }
 }
 
@@ -1954,11 +2033,24 @@ ON_MOD_LOAD() {
     // Search this visible files directory first so loose skin-named IFPs are found.
     AddPathIfValid(aml->GetAndroidDataPath(), "DamzMods/SkinAnimation/Animations", "Android data/files");
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
+    // These roots are package-aware: direct <model>.ifp files still work, and
+    // every IFP inside Animations/<MODEL>/ belongs exclusively to that model.
+    // Re-add the same roots as package-aware; AddPackageRoot upgrades existing entries.
+    if (aml->GetAndroidDataPath() && *aml->GetAndroidDataPath()) {
+        const std::string packageRoot = std::string(aml->GetAndroidDataPath()) +
+            "/DamzMods/SkinAnimation/Animations";
+        g_skinResolver.AddPackageRoot(packageRoot);
+    }
+    if (aml->GetConfigPath() && *aml->GetConfigPath()) {
+        const std::string packageRoot = std::string(aml->GetConfigPath()) +
+            "/DamzMods/SkinAnimation/Animations";
+        g_skinResolver.AddPackageRoot(packageRoot);
+    }
     AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
     g_uiState.detectedIfpFiles = g_skinResolver.FindAllIFPs();
     LOGI("Skin Manager inventory: %zu IFP files discovered.", g_uiState.detectedIfpFiles.size());
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.5 (deferred auto-unload on skin switch; walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized with per-skin IFP package folders and loose model-named IFP compatibility. Each package file receives a unique private block; active hierarchy maps are merged only within the detected skin. Locomotion redirect remains zero-mutation and flag-preserving.");
 }

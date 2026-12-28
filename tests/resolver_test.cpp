@@ -16,6 +16,11 @@ static void Touch(const std::string& path) {
     assert(file.good());
     file << "test";
 }
+static bool Contains(const std::vector<std::string>& values, const std::string& value) {
+    for (const auto& item : values) if (item == value) return true;
+    return false;
+}
+
 int main() {
     char temp[] = "/tmp/damz_ifp_test_XXXXXX";
     char* base = mkdtemp(temp);
@@ -58,6 +63,37 @@ int main() {
     assert(prioritized[1] == nested + "/bfyst.IFP");
     assert(prioritized[2] == second + "/BFYST.ifp");
     assert(resolver.ResolveIFP("BFYST") == root + "/BFYST.ifp");
+
+    // Package-aware folders: loose sfypro.ifp remains valid, while all other
+    // IFPs inside SFYPRO/ are exclusive to SFYPRO and never match another skin.
+    const std::string packages = root + "/packages";
+    const std::string sfypro = packages + "/SFYPRO";
+    const std::string sfyNested = sfypro + "/extra";
+    const std::string wfyri = packages + "/WFYRI";
+    MakeDir(packages);
+    MakeDir(sfypro);
+    MakeDir(sfyNested);
+    MakeDir(wfyri);
+    Touch(packages + "/sfypro.ifp");
+    Touch(sfypro + "/bikes.ifp");
+    Touch(sfyNested + "/bikeh.ifp");
+    Touch(wfyri + "/wfyri.ifp");
+    resolver.ClearRoots();
+    resolver.AddPackageRoot(packages);
+
+    const auto sfyproFiles = resolver.FindMatchingIFPs("sfypro");
+    assert(sfyproFiles.size() == 3);
+    assert(Contains(sfyproFiles, packages + "/sfypro.ifp"));
+    assert(Contains(sfyproFiles, sfypro + "/bikes.ifp"));
+    assert(Contains(sfyproFiles, sfyNested + "/bikeh.ifp"));
+
+    const auto wfyriFiles = resolver.FindMatchingIFPs("WFYRI");
+    assert(wfyriFiles.size() == 1);
+    assert(wfyriFiles.front() == wfyri + "/wfyri.ifp");
+    assert(!Contains(wfyriFiles, sfypro + "/bikes.ifp"));
+    assert(resolver.FindMatchingIFPs("BIKES").empty());
+    assert(resolver.FindMatchingIFPs("OTHER").empty());
+
     resolver.ClearRoots();
     assert(resolver.FindMatchingIFPs("BFYST").empty());
 
@@ -68,8 +104,16 @@ int main() {
     std::remove((root + "/linked.ifp").c_str());
     std::remove((second + "/CJ.ifp").c_str());
     std::remove((second + "/BFYST.ifp").c_str());
+    std::remove((packages + "/sfypro.ifp").c_str());
+    std::remove((sfypro + "/bikes.ifp").c_str());
+    std::remove((sfyNested + "/bikeh.ifp").c_str());
+    std::remove((wfyri + "/wfyri.ifp").c_str());
     rmdir(nested.c_str());
     rmdir(second.c_str());
+    rmdir(sfyNested.c_str());
+    rmdir(sfypro.c_str());
+    rmdir(wfyri.c_str());
+    rmdir(packages.c_str());
     rmdir(root.c_str());
     std::puts("SkinNameResolver tests passed");
     return 0;
