@@ -59,6 +59,7 @@ void ScanSkinPackageRoot(const std::string& root, const std::string& wanted,
     DIR* dir = opendir(root.c_str());
     if (!dir) return;
 
+    std::vector<std::string> looseMatches;
     std::vector<std::string> packageDirectories;
     while (dirent* entry = readdir(dir)) {
         const std::string name = entry->d_name;
@@ -71,16 +72,23 @@ void ScanSkinPackageRoot(const std::string& root, const std::string& wanted,
             if (Upper(name) == wanted) packageDirectories.push_back(fullPath);
         } else if (S_ISREG(st.st_mode) && IsWantedModelFile(name, wanted)) {
             // Legacy loose profile: Animations/sfypro.ifp.
-            matches.push_back(fullPath);
+            looseMatches.push_back(fullPath);
         }
     }
     closedir(dir);
 
+    std::sort(looseMatches.begin(), looseMatches.end());
     std::sort(packageDirectories.begin(), packageDirectories.end());
+    std::vector<std::string> packageMatches;
     for (const std::string& packageDirectory : packageDirectories) {
         // Every IFP beneath Animations/<MODEL>/ belongs only to that model.
-        ScanDirectory(packageDirectory, std::string(), recursive, 0, matches);
+        ScanDirectory(packageDirectory, std::string(), recursive, 0, packageMatches);
     }
+    std::sort(packageMatches.begin(), packageMatches.end());
+
+    // Load the loose model-named IFP first, followed by stable package-file order.
+    matches.insert(matches.end(), looseMatches.begin(), looseMatches.end());
+    matches.insert(matches.end(), packageMatches.begin(), packageMatches.end());
 }
 }
 
