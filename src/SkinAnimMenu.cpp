@@ -414,7 +414,7 @@ static void DrawSkinManager(SkinAnimMenuState& state,
                 .variant = silta::Variant::outline,
                 .size = silta::Size::lg,
                 .width = silta::fill
-            })) visibleLimit += 40;
+            })) visibleLimit += 12;
         }
     }
 
