@@ -1,5 +1,6 @@
 #include <mod/amlmod.h>
 #include <android/log.h>
+#include <algorithm>
 #include <fcntl.h>
 #include <errno.h>
 #include <limits.h>
@@ -40,6 +41,18 @@ static std::atomic<bool> g_uiSprintEnabled{true};
 static std::atomic<bool> g_uiIdleEnabled{true};
 
 static char g_settingsPath[PATH_MAX] = {};
+static int g_preferredLanguage = 0;
+static std::atomic<int> g_pendingPlayerModelId{-1};
+static std::atomic<bool> g_restorePlayerModelOnStartup{false};
+static unsigned int g_playerStableFrames = 0;
+static int g_playerModelInFlightId = -1;
+static void* g_playerModelInFlightPed = nullptr;
+static unsigned int g_playerModelVerifyFrames = 0;
+static unsigned int g_playerModelApplyAttempts = 0;
+static bool g_loggedPlayerModelSymbolsUnavailable = false;
+static unsigned int g_savedModelMismatchFrames = 0;
+static int g_savedModelMismatchObserved = -1;
+static bool g_loggedPlayerWorldReset = false;
 
 static bool InitializeSettingsPath() {
     if (!aml) return false;
@@ -56,49 +69,107 @@ static bool InitializeSettingsPath() {
     return false;
 }
 
-static void SaveLanguagePreference(int language) {
+static void SaveAllPreferences() {
     if (!g_settingsPath[0] && !InitializeSettingsPath()) {
-        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot create settings path; language preference was not saved.");
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot create settings path; preferences were not saved.");
         return;
     }
+
     char temporary[PATH_MAX];
     const int n = snprintf(temporary, sizeof(temporary), "%s.tmp", g_settingsPath);
     if (n <= 0 || static_cast<size_t>(n) >= sizeof(temporary)) return;
+
     FILE* file = fopen(temporary, "w");
     if (!file) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Cannot open settings file for writing (errno=%d).", errno);
         return;
     }
+
+    const int language = g_preferredLanguage;
     fprintf(file, "language=%d\n", language == 1 ? 1 : 0);
+    if (!g_uiState.selectedSkin.empty())
+        fprintf(file, "selected_skin=%s\n", g_uiState.selectedSkin.c_str());
+    if (g_uiState.playerModelId >= 0)
+        fprintf(file, "player_model_id=%d\n", g_uiState.playerModelId);
+    fprintf(file, "master_enabled=%d\n", g_uiState.masterEnabled ? 1 : 0);
+    fprintf(file, "redirect_walk=%d\n", g_uiState.redirectWalk ? 1 : 0);
+    fprintf(file, "redirect_run=%d\n", g_uiState.redirectRun ? 1 : 0);
+    fprintf(file, "redirect_sprint=%d\n", g_uiState.redirectSprint ? 1 : 0);
+    fprintf(file, "redirect_idle=%d\n", g_uiState.redirectIdle ? 1 : 0);
+    fprintf(file, "auto_delete_prepared=%d\n",
+            g_uiState.autoDeletePreparedAfterLoad ? 1 : 0);
+
     const bool ok = fflush(file) == 0;
     const int closeResult = fclose(file);
     if (!ok || closeResult != 0 || rename(temporary, g_settingsPath) != 0) {
         unlink(temporary);
-        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Failed to commit language preference (errno=%d).", errno);
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Failed to commit preferences (errno=%d).", errno);
         return;
     }
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language preference saved: %s", language == 1 ? "Bahasa Indonesia" : "English");
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Skin Animation preferences saved.");
 }
 
-static void LoadLanguagePreference() {
+static void LoadPreferences() {
     if (!g_settingsPath[0] && !InitializeSettingsPath()) {
-        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Settings path unavailable; using default English interface.");
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "Settings path unavailable; using default preferences.");
         return;
     }
+
     FILE* file = fopen(g_settingsPath, "r");
     if (!file) {
-        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "No saved interface language; defaulting to English.");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "No saved preferences; using defaults.");
         return;
     }
-    char line[64] = {};
+
+    char line[160] = {};
+    char selectedSkin[96] = {};
     int language = 0;
+    int playerModelId = -1;
+    int value = 0;
     while (fgets(line, sizeof(line), file)) {
-        if (sscanf(line, "language=%d", &language) == 1) break;
+        if (sscanf(line, "language=%d", &language) == 1) continue;
+        if (sscanf(line, "selected_skin=%95s", selectedSkin) == 1) {
+            g_uiState.selectedSkin = selectedSkin;
+            continue;
+        }
+        if (sscanf(line, "player_model_id=%d", &playerModelId) == 1) continue;
+        if (sscanf(line, "master_enabled=%d", &value) == 1) {
+            g_uiState.masterEnabled = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_walk=%d", &value) == 1) {
+            g_uiState.redirectWalk = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_run=%d", &value) == 1) {
+            g_uiState.redirectRun = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_sprint=%d", &value) == 1) {
+            g_uiState.redirectSprint = value != 0; continue;
+        }
+        if (sscanf(line, "redirect_idle=%d", &value) == 1) {
+            g_uiState.redirectIdle = value != 0; continue;
+        }
+        if (sscanf(line, "auto_delete_prepared=%d", &value) == 1) {
+            g_uiState.autoDeletePreparedAfterLoad = value != 0; continue;
+        }
     }
     fclose(file);
-    language = language == 1 ? 1 : 0;
-    damz::ui::SetInterfaceLanguage(language);
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Interface language loaded: %s", language == 1 ? "Bahasa Indonesia" : "English");
+
+    g_preferredLanguage = language == 1 ? 1 : 0;
+    if (playerModelId >= 0 && playerModelId <= 311 && playerModelId != 74) {
+        g_uiState.playerModelId = playerModelId;
+        g_pendingPlayerModelId.store(playerModelId, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(true, std::memory_order_relaxed);
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
+            "Saved player model ID %d restored from settings; waiting for the game world to initialize.", playerModelId);
+    }
+    damz::ui::SetInterfaceLanguage(g_preferredLanguage);
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
+        "Preferences loaded: language=%s, master=%d, walk=%d, run=%d, sprint=%d, idle=%d, auto-delete=%d.",
+        language == 1 ? "Bahasa Indonesia" : "English",
+        g_uiState.masterEnabled ? 1 : 0, g_uiState.redirectWalk ? 1 : 0,
+        g_uiState.redirectRun ? 1 : 0, g_uiState.redirectSprint ? 1 : 0,
+        g_uiState.redirectIdle ? 1 : 0,
+        g_uiState.autoDeletePreparedAfterLoad ? 1 : 0);
 }
 
 static void ApplyOverlaySettings() {
@@ -111,8 +182,23 @@ static void ApplyOverlaySettings() {
 
 static damz::ui::SkinAnimMenuCallbacks g_uiCallbacks = [] {
     damz::ui::SkinAnimMenuCallbacks callbacks;
-    callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); };
-    callbacks.onLanguageChanged = [](int language) { SaveLanguagePreference(language); };
+    callbacks.onSettingsChanged = [] { ApplyOverlaySettings(); SaveAllPreferences(); };
+    callbacks.onLanguageChanged = [](int language) { g_preferredLanguage = language == 1 ? 1 : 0; SaveAllPreferences(); };
+    callbacks.onSkinSelected = [](const std::string&) { SaveAllPreferences(); };
+    callbacks.onPlayerModelSelected = [](int modelId, const std::string& modelName) {
+        if (modelId < 0 || modelId > 311 || modelId == 74) return;
+        g_uiState.playerModelId = modelId;
+        g_uiState.playerModelName = modelName;
+        g_uiState.lastStatusMessage = "Skin #" + std::to_string(modelId) + " (" + modelName + ") queued for player model change.";
+        g_pendingPlayerModelId.store(modelId, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
+        SaveAllPreferences();
+    };
+    callbacks.onSaveConfig = [] { SaveAllPreferences(); };
     return callbacks;
 }();
 static bool g_skinAnimUiInitialized = false;
@@ -172,6 +258,15 @@ using RemoveAnimBlockFn = void (*)(int);
 using BlendAnimationHierFn = void* (*)(void*, void*, int, float);
 using AddAnimationHierFn = void* (*)(void*, void*, int);
 using StreamingVoidFn = void (*)();
+using StreamingRequestModelFn = void (*)(int, int);
+using StreamingLoadRequestedFn = void (*)(bool);
+using PedDeleteRwObjectFn = void (*)(void*);
+using PedSetModelIndexFn = void (*)(void*, unsigned int);
+
+static StreamingRequestModelFn g_streamingRequestModel = nullptr;
+static StreamingLoadRequestedFn g_streamingLoadRequested = nullptr;
+static PedDeleteRwObjectFn g_pedDeleteRwObject = nullptr;
+static PedSetModelIndexFn g_pedSetModelIndex = nullptr;
 
 static RwStreamOpenFn g_rwStreamOpen = nullptr;
 static RwStreamCloseFn g_rwStreamClose = nullptr;
@@ -206,7 +301,6 @@ struct PendingBlockUnload {
     unsigned int remainingFrames;
 };
 static std::vector<PendingBlockUnload> g_pendingUnloads;
-static constexpr unsigned int kUnloadDelayFrames = 180u; // ~3s@60fps / ~6s@30fps before freeing old block
 static void* g_lastVerifiedPlayerClump = nullptr;
 static void* g_originalBlendAnimationHier = nullptr;
 static void* g_originalBlendAnimationGroup = nullptr;
@@ -230,12 +324,15 @@ static uintptr_t g_cachedRwEnd = 0;
 // for each loaded private block, keyed by block name.
 using HierarchyMap = std::unordered_map<const void*, void*>;
 static std::unordered_map<std::string, HierarchyMap> g_blockHierarchyMaps;
-// Active maps point into per-block caches instead of copying their entries.
+static std::unordered_map<std::string, std::vector<std::string>> g_modelPrivateBlocks;
+static HierarchyMap g_activePackageHierarchyMap;
+// Active package maps point to hierarchies held by all private IFP blocks for one model.
 static const HierarchyMap* g_activeHierarchyMap = nullptr;
 // Safe locomotion map for walk-style groups (e.g. group=56 woman/busywoman).
 // Keyed by GTA SA global AnimationId: 0=walk, 1=run, 2=sprint, 3=idle, 5=walk_start.
 using LocomotionMap = std::unordered_map<int, void*>;
 static std::unordered_map<std::string, LocomotionMap> g_blockLocomotionMaps;
+static LocomotionMap g_activePackageLocomotionMap;
 static const LocomotionMap* g_activeLocomotionMap = nullptr;
 static unsigned int g_loggedReplacedCount = 0;
 static unsigned int g_loggedGroupBlendCount = 0;
@@ -428,20 +525,75 @@ static bool SafeReadMemory(void* destination, const void* source, size_t size) {
     return true;
 }
 
-static std::string MakePrivateBlockName(const std::string& modelName) {
+static std::string MakePrivateBlockName(const std::string& modelName, const std::string& sourcePath) {
     uint32_t hash = 2166136261u;
-    std::string prefix;
-    for (unsigned char ch : modelName) {
-        const unsigned char upper = (ch >= 'a' && ch <= 'z') ? static_cast<unsigned char>(ch - 'a' + 'A') : ch;
+    const std::string seed = modelName + "|" + sourcePath;
+    for (unsigned char ch : seed) {
+        const unsigned char upper = (ch >= 'a' && ch <= 'z')
+            ? static_cast<unsigned char>(ch - 'a' + 'A') : ch;
         hash ^= upper;
         hash *= 16777619u;
-        if (prefix.size() < 8 && ((upper >= 'A' && upper <= 'Z') || (upper >= '0' && upper <= '9') || upper == '_'))
+    }
+    std::string prefix;
+    for (unsigned char ch : modelName) {
+        const unsigned char upper = (ch >= 'a' && ch <= 'z')
+            ? static_cast<unsigned char>(ch - 'a' + 'A') : ch;
+        if (prefix.size() < 6 &&
+            ((upper >= 'A' && upper <= 'Z') || (upper >= '0' && upper <= '9') || upper == '_'))
             prefix.push_back(static_cast<char>(upper));
     }
     if (prefix.empty()) prefix = "SKIN";
-    char suffix[5] = {};
-    snprintf(suffix, sizeof(suffix), "%04X", static_cast<unsigned int>(hash & 0xFFFFu));
+    char suffix[9] = {};
+    snprintf(suffix, sizeof(suffix), "%08X", static_cast<unsigned int>(hash));
+    // D + at most 6 model characters + 8 hash digits = 15 bytes.
     return std::string("D") + prefix + suffix;
+}
+
+static std::string NormalizeModelKey(const std::string& modelName) {
+    std::string key = modelName;
+    for (char& ch : key) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c >= 'a' && c <= 'z') ch = static_cast<char>(c - 'a' + 'A');
+    }
+    return key;
+}
+
+static void RegisterModelPrivateBlock(const std::string& modelName,
+                                      const std::string& blockName) {
+    auto& blocks = g_modelPrivateBlocks[NormalizeModelKey(modelName)];
+    if (std::find(blocks.begin(), blocks.end(), blockName) == blocks.end())
+        blocks.push_back(blockName);
+}
+
+static void ActivateModelPrivatePackage(const std::string& modelName) {
+    g_activePackageHierarchyMap.clear();
+    g_activePackageLocomotionMap.clear();
+
+    const auto package = g_modelPrivateBlocks.find(NormalizeModelKey(modelName));
+    if (package != g_modelPrivateBlocks.end()) {
+        for (const std::string& blockName : package->second) {
+            const auto hierarchy = g_blockHierarchyMaps.find(blockName);
+            if (hierarchy != g_blockHierarchyMaps.end()) {
+                for (const auto& item : hierarchy->second)
+                    g_activePackageHierarchyMap.emplace(item.first, item.second);
+            }
+            const auto locomotion = g_blockLocomotionMaps.find(blockName);
+            if (locomotion != g_blockLocomotionMaps.end()) {
+                for (const auto& item : locomotion->second)
+                    g_activePackageLocomotionMap.emplace(item.first, item.second);
+            }
+        }
+    }
+
+    g_activeHierarchyMap = g_activePackageHierarchyMap.empty()
+        ? nullptr : &g_activePackageHierarchyMap;
+    g_activeLocomotionMap = g_activePackageLocomotionMap.empty()
+        ? nullptr : &g_activePackageLocomotionMap;
+
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Skin package activated: model=%s, privateBlocks=%zu, mappedAnims=%zu, locomotionEntries=%zu.",
+        modelName.c_str(), package == g_modelPrivateBlocks.end() ? 0u : package->second.size(),
+        g_activePackageHierarchyMap.size(), g_activePackageLocomotionMap.size());
 }
 
 static size_t BuildAndActivateHierarchyMap(
@@ -495,8 +647,6 @@ static size_t BuildAndActivateHierarchyMap(
             locoMap.count(5) ? locoMap[5] : nullptr);
     }
 
-    g_activeHierarchyMap = &blockMap;
-    g_activeLocomotionMap = &locoMap;
     g_loggedReplacedCount = 0;
     g_loggedGroupBlendCount = 0;
     g_loggedGroupAddCount = 0;
@@ -740,23 +890,42 @@ static void CancelPendingUnload(const std::string& blockName) {
 
 static void ScheduleBlockUnload(const std::string& blockName, const std::string& modelName, int blockIndex) {
     if (blockName.empty() || blockName == "ped" || blockName == "PED") return;
-    if (!g_removeAnimBlockRef || !g_removeAnimBlock) {
-        WritePluginLog(ANDROID_LOG_WARN, "WARN",
-            "Auto-unload skipped for %s (%s): RemoveAnimBlock/RemoveAnimBlockRef symbol unavailable.",
-            modelName.c_str(), blockName.c_str());
-        return;
-    }
-    for (auto& entry : g_pendingUnloads) {
-        if (entry.blockName == blockName) {
-            entry.remainingFrames = kUnloadDelayFrames;
-            entry.blockIndex = blockIndex;
-            return;
-        }
-    }
-    g_pendingUnloads.push_back(PendingBlockUnload{blockName, modelName, blockIndex, kUnloadDelayFrames});
+
+    // CAnimBlendAssociation objects can outlive a player-model transition and
+    // retain pointers into a private IFP's hierarchy pool. A frame-count delay
+    // is not proof that those associations have been destroyed. Keep the block
+    // resident for this process; the pool-capacity preflight prevents unsafe
+    // additional loads. This deliberately favors memory safety over reclamation.
+    WritePluginLog(ANDROID_LOG_WARN, "WARN",
+        "Auto-unload suppressed for %s (block=%s, index=%d): live animation-association lifetime is not verifiable; retaining block memory.",
+        modelName.c_str(), blockName.c_str(), blockIndex);
+}
+
+static void DeactivateActiveCustomBlock(const char* reason, const char* nextModel) {
+    if (!g_activeCustomBlock && !g_activeHierarchyMap && !g_activeLocomotionMap) return;
+
+    const std::string oldModel = g_activeCustomModel;
+    const std::string oldBlock = g_activeCustomBlockName;
+    const int oldIndex = g_activeCustomBlockIndex;
+    const size_t mapped = g_activeHierarchyMap ? g_activeHierarchyMap->size() : 0u;
+
+    if (!oldBlock.empty())
+        ScheduleBlockUnload(oldBlock, oldModel, oldIndex);
+
+    g_activeCustomBlock = nullptr;
+    g_activeCustomBlockIndex = -1;
+    g_activeCustomBlockName.clear();
+    g_activeCustomModel.clear();
+    g_activePackageHierarchyMap.clear();
+    g_activePackageLocomotionMap.clear();
+    g_activeHierarchyMap = nullptr;
+    g_activeLocomotionMap = nullptr;
+
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
-        "Auto-unload scheduled for %s (block=%s, index=%d) in %u frames.",
-        modelName.c_str(), blockName.c_str(), blockIndex, kUnloadDelayFrames);
+        "Detached previous custom IFP before %s: model=%s, block=%s, mappedAnims=%zu; cached hierarchy data remains resident.",
+        reason ? reason : "model transition",
+        oldModel.c_str(), oldBlock.c_str(), mapped);
+    (void)nextModel;
 }
 
 static void EraseLoadedBlockRecord(const std::string& blockName) {
@@ -885,8 +1054,9 @@ static void TryLoadPrivateIFP(
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Safe loader aborted: invalid/colliding block name '%s'.", blockName.c_str());
         return;
     }
-    if (g_activeCustomBlock && !g_activeCustomBlockName.empty() && g_activeCustomBlockName != blockName) {
-        ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
+    if (g_activeCustomBlock && !g_activeCustomModel.empty() &&
+        NormalizeModelKey(g_activeCustomModel) != NormalizeModelKey(modelName)) {
+        DeactivateActiveCustomBlock("loading a different skin package", modelName.c_str());
     }
     if (IsPrivateBlockLoaded(blockName)) {
         CancelPendingUnload(blockName);
@@ -897,6 +1067,8 @@ static void TryLoadPrivateIFP(
         g_activeCustomBlockName = blockName;
         g_activeCustomModel = modelName;
         const size_t mappedCount = BuildAndActivateHierarchyMap(blockName, existingBlk, animations);
+        RegisterModelPrivateBlock(modelName, blockName);
+        ActivateModelPrivatePackage(modelName);
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
             "Safe loader: reactivated cached private block %s (index=%d, mappedAnims=%zu) for %s.",
             blockName.c_str(), existingIdx, mappedCount, modelName.c_str());
@@ -968,17 +1140,22 @@ static void TryLoadPrivateIFP(
         return;
     }
 
-    // The original IFP under Animations/ is the persistent source of truth.
-    // Once the isolated, verified copy is in memory, the temporary Prepared/
-    // file can be removed; the payload remains alive for the RenderWare stream.
-    if (unlink(preparedPath.c_str()) == 0) {
+    // The original IFP under Animations/ is always preserved. The optional
+    // cleanup setting only controls the verified temporary copy in Prepared/.
+    if (g_uiState.autoDeletePreparedAfterLoad) {
+        if (unlink(preparedPath.c_str()) == 0) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Auto-cleanup: removed temporary prepared IFP %s after reading %zu bytes; original animation file was preserved.",
+                preparedPath.c_str(), payload.size());
+        } else if (errno != ENOENT) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Auto-cleanup could not remove temporary prepared IFP %s (errno=%d); original animation file was preserved.",
+                preparedPath.c_str(), errno);
+        }
+    } else {
         WritePluginLog(ANDROID_LOG_INFO, "INFO",
-            "Auto-cleanup: removed temporary prepared IFP %s after reading %zu bytes; original animation file was preserved.",
-            preparedPath.c_str(), payload.size());
-    } else if (errno != ENOENT) {
-        WritePluginLog(ANDROID_LOG_WARN, "WARN",
-            "Auto-cleanup could not remove temporary prepared IFP %s (errno=%d); original animation file was preserved.",
-            preparedPath.c_str(), errno);
+            "Auto-cleanup disabled; keeping verified prepared IFP %s. Original animation file was preserved.",
+            preparedPath.c_str());
     }
 
     RwMemory memInfo {};
@@ -1016,11 +1193,13 @@ static void TryLoadPrivateIFP(
     g_addAnimBlockRef(loadedIndex);
     g_unloadedPrivateBlocks.erase(blockName);
     g_loadedPrivateBlocks.push_back(blockName);
+    RegisterModelPrivateBlock(modelName, blockName);
     g_activeCustomBlock = loadedBlock;
     g_activeCustomBlockIndex = loadedIndex;
     g_activeCustomBlockName = blockName;
     g_activeCustomModel = modelName;
     const size_t mappedCount = BuildAndActivateHierarchyMap(blockName, loadedBlock, animations);
+    ActivateModelPrivatePackage(modelName);
     WritePluginLog(ANDROID_LOG_INFO, "INFO",
         "Safe loader SUCCESS: model=%s, block=%s, index=%d, blockPtr=%p, mappedAnims=%zu (after: blocks=%d/%d, anims=%d/%d).",
         modelName.c_str(), blockName.c_str(), loadedIndex, loadedBlock, mappedCount,
@@ -1068,7 +1247,7 @@ static bool PrepareIsolatedIFPCopy(const std::string& modelName, const std::stri
         WritePluginLog(ANDROID_LOG_WARN, "WARN", "Private IFP preparation skipped: cannot create %s.", directory.c_str());
         return false;
     }
-    const std::string blockName = MakePrivateBlockName(modelName);
+    const std::string blockName = MakePrivateBlockName(modelName, sourcePath);
     const std::string outputPath = directory + "/" + blockName + ".ifp";
     std::string error;
     if (!RewriteANP23BlockName(sourcePath, outputPath, blockName, &error)) {
@@ -1231,6 +1410,12 @@ static void ObservePlayerModel(void* player) {
 
     if (modelIndex == g_lastObservedModelIndex) return;
 
+    // A new model must never inherit the previous skin's redirect map. Detach
+    // it before file lookup/preflight, so missing or malformed target IFPs
+    // cleanly fall back to vanilla animations instead of leaving stale OFYRI
+    // or another previously active hierarchy mapped onto the new player.
+    DeactivateActiveCustomBlock("observing a different player model", nullptr);
+
     // Android 2.10 ARM64 layout: CPlaceable occupies 32 bytes, placing
     // CEntity::m_pRwObject at byte offset 32. This is pointer-only telemetry:
     // never inspect RenderWare internals or invoke animation functions here.
@@ -1291,24 +1476,30 @@ static void ObservePlayerModel(void* player) {
     g_loggedModelReadFailure = false;
     WritePluginLog(ANDROID_LOG_INFO, "INFO", "Player model detected: index=%d, model=%s.", modelIndex, modelName);
 
-    const std::string ifpPath = g_skinResolver.ResolveIFP(g_lastObservedModelName);
-    if (ifpPath.empty()) {
-        if (g_activeCustomBlock) {
-            WritePluginLog(ANDROID_LOG_INFO, "INFO",
-                "Clearing active custom block (%s, mappedAnims=%zu) on switch to %s; falling back to vanilla animations.",
-                g_activeCustomModel.c_str(), g_activeHierarchyMap ? g_activeHierarchyMap->size() : 0u, modelName);
-            ScheduleBlockUnload(g_activeCustomBlockName, g_activeCustomModel, g_activeCustomBlockIndex);
-            g_activeCustomBlock = nullptr;
-            g_activeCustomBlockIndex = -1;
-            g_activeCustomBlockName.clear();
-            g_activeCustomModel.clear();
-            g_activeHierarchyMap = nullptr;
-            g_activeLocomotionMap = nullptr;
-        }
-        WritePluginLog(ANDROID_LOG_INFO, "INFO", "No matching %s.ifp found in configured animation roots; original game animations remain unchanged.", modelName);
+    std::vector<std::string> packageIfps =
+        g_skinResolver.FindMatchingIFPs(g_lastObservedModelName);
+    if (packageIfps.empty()) {
+        // Previous custom redirects were detached before model-name lookup.
+        // A model without a matching loose IFP or skin package remains vanilla.
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "No matching loose IFP or skin package found for %s; original game animations remain unchanged.",
+            modelName);
     } else {
-        WritePluginLog(ANDROID_LOG_INFO, "INFO", "Matching animation file found for %s: %s; starting read-only IFP preflight.", modelName, ifpPath.c_str());
-        InspectMatchedIFP(g_lastObservedModelName, ifpPath);
+        constexpr size_t kMaxIFPsPerSkinPackage = 16;
+        if (packageIfps.size() > kMaxIFPsPerSkinPackage) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Skin package %s contains %zu IFPs; processing only the first %zu to bound memory use.",
+                modelName, packageIfps.size(), kMaxIFPsPerSkinPackage);
+            packageIfps.resize(kMaxIFPsPerSkinPackage);
+        }
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Skin animation package found for %s: %zu IFP file(s); each file will use its own private block and the maps will be merged only for this skin.",
+            modelName, packageIfps.size());
+        for (const std::string& path : packageIfps) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO",
+                "Skin package file [%s]: %s.", modelName, path.c_str());
+            InspectMatchedIFP(g_lastObservedModelName, path);
+        }
     }
 }
 
@@ -1338,12 +1529,166 @@ static void SyncSkinAnimationOverlayState() {
     }
 }
 
+static void ApplyPendingPlayerModel(void* player) {
+    const int modelId = g_pendingPlayerModelId.load(std::memory_order_relaxed);
+    if (modelId < 0) return;
+
+    if (modelId > 311 || modelId == 74) {
+        int expected = modelId;
+        g_pendingPlayerModelId.compare_exchange_strong(expected, -1, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
+        WritePluginLog(ANDROID_LOG_WARN, "WARN", "Rejected unsupported player skin model ID %d.", modelId);
+        g_uiState.lastStatusMessage = "Unsupported player skin model ID.";
+        return;
+    }
+
+    // A saved choice is restored only after the player object has remained
+    // stable for a short period. During startup the game may create a temporary
+    // CJ ped and replace it again while loading the actual world.
+    if (g_restorePlayerModelOnStartup.load(std::memory_order_relaxed) &&
+        g_playerStableFrames < 120u) return;
+
+    if (!g_streamingRequestModel || !g_streamingLoadRequested ||
+        !g_pedDeleteRwObject || !g_pedSetModelIndex) {
+        if (!g_loggedPlayerModelSymbolsUnavailable) {
+            WritePluginLog(ANDROID_LOG_WARN, "WARN",
+                "Player skin restore is waiting: required GTA streaming/model symbols are unavailable (RequestModel=%p, LoadAllRequestedModels=%p, DeleteRwObject=%p, SetModelIndex=%p).",
+                reinterpret_cast<void*>(g_streamingRequestModel),
+                reinterpret_cast<void*>(g_streamingLoadRequested),
+                reinterpret_cast<void*>(g_pedDeleteRwObject),
+                reinterpret_cast<void*>(g_pedSetModelIndex));
+            g_loggedPlayerModelSymbolsUnavailable = true;
+        }
+        g_uiState.lastStatusMessage = "Waiting for GTA player model functions.";
+        return;
+    }
+
+    int16_t currentModel = -1;
+    if (!SafeReadMemory(&currentModel,
+            reinterpret_cast<const uint8_t*>(player) + 50u, sizeof(currentModel))) {
+        return;
+    }
+
+    if (currentModel == modelId) {
+        int expected = modelId;
+        g_pendingPlayerModelId.compare_exchange_strong(expected, -1, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
+        g_loggedPlayerModelSymbolsUnavailable = false;
+        g_uiState.lastStatusMessage = "Player skin #" + std::to_string(modelId) + " restored.";
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Saved player skin restore confirmed: model ID %d is active.", modelId);
+        return;
+    }
+
+    if (g_playerModelInFlightId != modelId || g_playerModelInFlightPed != player) {
+        g_playerModelInFlightId = modelId;
+        g_playerModelInFlightPed = player;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
+    } else if (g_playerModelVerifyFrames > 0u) {
+        --g_playerModelVerifyFrames;
+        return;
+    }
+
+    if (g_playerModelApplyAttempts >= 3u) {
+        int expected = modelId;
+        g_pendingPlayerModelId.compare_exchange_strong(expected, -1, std::memory_order_relaxed);
+        g_restorePlayerModelOnStartup.store(false, std::memory_order_relaxed);
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_uiState.lastStatusMessage = "Could not restore saved player skin; keeping current model to avoid repeated changes.";
+        WritePluginLog(ANDROID_LOG_ERROR, "ERROR",
+            "Player skin restore failed after %u attempts: requested=%d, current=%d. No further model writes will be attempted this session.",
+            g_playerModelApplyAttempts, modelId, currentModel);
+        return;
+    }
+
+    // Execute on the game thread. Keep the request pending until the next
+    // observations confirm that the requested model really became active.
+    g_streamingRequestModel(modelId, 2);
+    g_streamingLoadRequested(false);
+    g_pedDeleteRwObject(player);
+    g_pedSetModelIndex(player, static_cast<unsigned int>(modelId));
+
+    ++g_playerModelApplyAttempts;
+    g_playerModelVerifyFrames = 45u;
+    g_lastObservedModelIndex = -1;
+    g_lastObservedModelName.clear();
+    g_lastVerifiedPlayerClump = nullptr;
+    g_uiState.lastStatusMessage = "Applying player skin #" + std::to_string(modelId) + "...";
+    WritePluginLog(ANDROID_LOG_INFO, "INFO",
+        "Player model apply attempt %u/3: requested model ID %d (current model ID %d).",
+        g_playerModelApplyAttempts, modelId, currentModel);
+}
+static void MonitorSavedPlayerModel(void* player) {
+    const int savedModelId = g_uiState.playerModelId;
+    if (!player || savedModelId < 0 || savedModelId > 311 || savedModelId == 74) {
+        g_savedModelMismatchFrames = 0;
+        g_savedModelMismatchObserved = -1;
+        return;
+    }
+
+    int16_t currentModel = -1;
+    if (!SafeReadMemory(&currentModel,
+            reinterpret_cast<const uint8_t*>(player) + 50u, sizeof(currentModel)) ||
+        currentModel < 0 || currentModel > 311 || currentModel == 74) {
+        g_savedModelMismatchFrames = 0;
+        g_savedModelMismatchObserved = -1;
+        return;
+    }
+
+    if (currentModel == savedModelId) {
+        g_savedModelMismatchFrames = 0;
+        g_savedModelMismatchObserved = -1;
+        return;
+    }
+
+    if (g_savedModelMismatchObserved != currentModel) {
+        g_savedModelMismatchObserved = currentModel;
+        g_savedModelMismatchFrames = 0;
+        WritePluginLog(ANDROID_LOG_INFO, "INFO",
+            "Player model differs from saved choice after world transition: current=%d, saved=%d; waiting for the loaded game state to settle.",
+            currentModel, savedModelId);
+    }
+
+    if (g_savedModelMismatchFrames < 240u) ++g_savedModelMismatchFrames;
+    if (g_savedModelMismatchFrames < 240u ||
+        g_pendingPlayerModelId.load(std::memory_order_relaxed) >= 0) return;
+
+    g_pendingPlayerModelId.store(savedModelId, std::memory_order_relaxed);
+    g_restorePlayerModelOnStartup.store(true, std::memory_order_relaxed);
+    g_playerStableFrames = 120u;
+    g_playerModelInFlightId = -1;
+    g_playerModelInFlightPed = nullptr;
+    g_playerModelVerifyFrames = 0;
+    g_playerModelApplyAttempts = 0;
+    g_savedModelMismatchFrames = 0;
+    WritePluginLog(ANDROID_LOG_WARN, "WARN",
+        "World-load skin recovery queued: current model=%d, restoring saved model=%d after 240 stable mismatch frames.",
+        currentModel, savedModelId);
+    g_uiState.lastStatusMessage = "Restoring saved player skin after loading game...";
+}
+
 static void HookedGameProcess() {
     if (g_originalGameProcess) {
         reinterpret_cast<GameProcessFn>(g_originalGameProcess)();
     }
 
     ProcessPendingUnloads(false);
+    // Android resume can leave the RenderWare client registered but no longer
+    // drawing. Probe from the live game loop even when the cached initialized
+    // flag is true; InitializeOverlay() owns the 1.8s stale-draw timeout and
+    // performs a safe backend reset/re-init when the render callback is gone.
+    static unsigned int overlayRetryFrames = 0;
+    if (++overlayRetryFrames >= 120u) {
+        overlayRetryFrames = 0;
+        EnsureSkinAnimationUI();
+    }
+
     if (!g_findPlayerPed) {
         damz::ui::SetOverlayGameSessionActive(false);
         return;
@@ -1354,6 +1699,25 @@ static void HookedGameProcess() {
     void* player = g_findPlayerPed(-1);
     if (!player) {
         damz::ui::SetOverlayGameSessionActive(false);
+        if (g_lastObservedPlayer) {
+            WritePluginLog(ANDROID_LOG_INFO, "INFO", "Player ped became unavailable; resetting player-bound animation state for a world/session transition.");
+            DeactivateActiveCustomBlock("player/world reset", nullptr);
+            g_lastVerifiedPlayerClump = nullptr;
+            g_lastObservedPlayer = nullptr;
+            g_lastObservedModelIndex = -1;
+            g_lastObservedModelName.clear();
+            g_modelProbeFrames = 0;
+            g_playerStableFrames = 0;
+            g_savedModelMismatchFrames = 0;
+            g_savedModelMismatchObserved = -1;
+            const int savedModelId = g_uiState.playerModelId;
+            if (savedModelId >= 0 && savedModelId <= 311 && savedModelId != 74) {
+                g_pendingPlayerModelId.store(savedModelId, std::memory_order_relaxed);
+                g_restorePlayerModelOnStartup.store(true, std::memory_order_relaxed);
+                g_uiState.lastStatusMessage = "Waiting for loaded game player...";
+            }
+            SyncSkinAnimationOverlayState();
+        }
         if (!g_loggedNullPlayer) {
             WritePluginLog(ANDROID_LOG_INFO, "INFO", "Game-loop probe: FindPlayerPed(-1) currently returns null; waiting for player initialization.");
             g_loggedNullPlayer = true;
@@ -1372,7 +1736,17 @@ static void HookedGameProcess() {
         g_lastObservedModelName.clear();
         g_loggedModelReadFailure = false;
         g_modelProbeFrames = 0;
+        g_playerStableFrames = 0;
+        g_playerModelInFlightId = -1;
+        g_playerModelInFlightPed = nullptr;
+        g_playerModelVerifyFrames = 0;
+        g_playerModelApplyAttempts = 0;
+    } else if (g_playerStableFrames < 1000000u) {
+        ++g_playerStableFrames;
     }
+
+    MonitorSavedPlayerModel(player);
+    ApplyPendingPlayerModel(player);
 
     // Poll at a low frequency so skin changes can be detected without scanning
     // /proc/self/maps on every rendered frame.
@@ -1518,7 +1892,7 @@ ON_MOD_LOAD() {
     }
 
     InitializeFileLog();
-    LoadLanguagePreference();
+    LoadPreferences();
     LOGI("OnModLoad entered.");
     InstallSkinAnimationOverlay();
 
@@ -1527,6 +1901,14 @@ ON_MOD_LOAD() {
         LOGW("libGTASA.so handle is not available; live player detection and native IFP streaming remain disabled");
     } else {
         const uintptr_t findPlayerPedAddress = aml->GetSym(gameLib, "_Z13FindPlayerPedi");
+        g_streamingRequestModel = reinterpret_cast<StreamingRequestModelFn>(
+            aml->GetSym(gameLib, "_ZN10CStreaming12RequestModelEii"));
+        g_streamingLoadRequested = reinterpret_cast<StreamingLoadRequestedFn>(
+            aml->GetSym(gameLib, "_ZN10CStreaming22LoadAllRequestedModelsEb"));
+        g_pedDeleteRwObject = reinterpret_cast<PedDeleteRwObjectFn>(
+            aml->GetSym(gameLib, "_ZN4CPed14DeleteRwObjectEv"));
+        g_pedSetModelIndex = reinterpret_cast<PedSetModelIndexFn>(
+            aml->GetSym(gameLib, "_ZN4CPed13SetModelIndexEj"));
         g_modelInfoTable = aml->GetSym(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE");
         g_modelInfoTableSize = g_modelInfoTable
             ? aml->GetSymSizeXDL(reinterpret_cast<void*>(g_modelInfoTable)) : 0;
@@ -1554,6 +1936,10 @@ ON_MOD_LOAD() {
         g_imGonnaUseStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming25ImGonnaUseStreamingMemoryEv"));
         g_haveUsedStreamingMemory = reinterpret_cast<StreamingVoidFn>(aml->GetSym(gameLib, "_ZN10CStreaming24IHaveUsedStreamingMemoryEv"));
         ProbeGameSymbol(gameLib, "_Z13FindPlayerPedi", "FindPlayerPed(int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming12RequestModelEii", "CStreaming::RequestModel(int, int)");
+        ProbeGameSymbol(gameLib, "_ZN10CStreaming22LoadAllRequestedModelsEb", "CStreaming::LoadAllRequestedModels(bool)");
+        ProbeGameSymbol(gameLib, "_ZN4CPed14DeleteRwObjectEv", "CPed::DeleteRwObject()");
+        ProbeGameSymbol(gameLib, "_ZN4CPed13SetModelIndexEj", "CPed::SetModelIndex(unsigned int)");
         ProbeGameSymbol(gameLib, "_ZN5CGame7ProcessEv", "CGame::Process()");
         ProbeGameSymbol(gameLib, "_ZN10CModelInfo16ms_modelInfoPtrsE", "CModelInfo::ms_modelInfoPtrs (model-info pointer table)");
 
@@ -1649,9 +2035,24 @@ ON_MOD_LOAD() {
     // Search this visible files directory first so loose skin-named IFPs are found.
     AddPathIfValid(aml->GetAndroidDataPath(), "DamzMods/SkinAnimation/Animations", "Android data/files");
     AddPathIfValid(aml->GetConfigPath(), "DamzMods/SkinAnimation/Animations", "AML config");
+    // These roots are package-aware: direct <model>.ifp files still work, and
+    // every IFP inside Animations/<MODEL>/ belongs exclusively to that model.
+    // Re-add the same roots as package-aware; AddPackageRoot upgrades existing entries.
+    if (aml->GetAndroidDataPath() && *aml->GetAndroidDataPath()) {
+        const std::string packageRoot = std::string(aml->GetAndroidDataPath()) +
+            "/DamzMods/SkinAnimation/Animations";
+        g_skinResolver.AddPackageRoot(packageRoot);
+    }
+    if (aml->GetConfigPath() && *aml->GetConfigPath()) {
+        const std::string packageRoot = std::string(aml->GetConfigPath()) +
+            "/DamzMods/SkinAnimation/Animations";
+        g_skinResolver.AddPackageRoot(packageRoot);
+    }
     AddPathIfValid(aml->GetAndroidDataRootPath(), "mods", "AML external mods");
     AddPathIfValid(aml->GetAndroidDataPath(), "modloader", "Android Mod Loader files");
     AddPathIfValid(aml->GetInternalModsPath(), nullptr, "AML internal mods");
+    g_uiState.detectedIfpFiles = g_skinResolver.FindAllIFPs();
+    LOGI("Skin Manager inventory: %zu IFP files discovered.", g_uiState.detectedIfpFiles.size());
 
-    LOGI("Bootstrap ready. Resolver initialized; after CGame::Process returns the hook observes FindPlayerPed(-1), then performs guarded reads of candidate model-index/name fields only when their ranges are readable. Private IFP loading and zero-mutation flag-preserving AddAnimation(hier)+BlendAnimation(hier) locomotion redirect v0.7.5 (deferred auto-unload on skin switch; walk/run/sprint/idle with root-motion flags; walk_start, combat & crouch fallback to vanilla) are enabled.");
+    LOGI("Bootstrap ready. Resolver initialized with per-skin IFP package folders and loose model-named IFP compatibility. Each package file receives a unique private block; active hierarchy maps are merged only within the detected skin. Locomotion redirect remains zero-mutation and flag-preserving.");
 }
